@@ -114,6 +114,9 @@ class Intern(Base):
     verification_date = Column(Date)
     remarks = Column(String(500))
 
+    # Credential issuance preferences
+    lor_skipped = Column(Boolean, default=False, nullable=False, server_default="false")
+
     # Relationships
     certificates = relationship(
         "Certificate",
@@ -133,3 +136,48 @@ class Intern(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+
+    @property
+    def has_certificate(self) -> bool:
+        return bool(self.certificates) or bool(self.certificate)
+
+    @property
+    def certificate_id(self) -> int | None:
+        if self.certificates:
+            return self.certificates[0].id
+        return None
+
+    @property
+    def certificate_number(self) -> str | None:
+        if self.certificates:
+            return self.certificates[0].certificate_number
+        return self.certificate
+
+    @property
+    def is_certificate_frozen(self) -> bool:
+        if self.certificates:
+            return bool(self.certificates[0].is_frozen)
+        return False
+
+    @property
+    def has_lor(self) -> bool:
+        return bool(self.lors) or bool(self.lor)
+
+    @property
+    def lor_id(self) -> int | None:
+        if self.lors:
+            return self.lors[0].id
+        return None
+
+    @property
+    def lor_reference(self) -> str | None:
+        if self.lors:
+            return self.lors[0].reference_number
+        return self.lor
+
+    @property
+    def is_lor_frozen(self) -> bool:
+        if self.lors:
+            return bool(self.lors[0].is_frozen)
+        return False
+

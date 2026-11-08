@@ -9,6 +9,7 @@ from app.core.security import require_admin
 from app.db.session import get_db
 from app.models.certificate import Certificate
 from app.models.intern import Intern
+from app.models.lor import LOR
 from app.models.user import User
 from app.schemas.verification import (
     VerificationResult,
@@ -218,6 +219,32 @@ def verify_intern(
             detail="Cannot verify record until required documents (Intern Photo and Internship Document) are submitted by the intern.",
         )
 
+    # Verification sign-off requires all issued credentials to be frozen
+    if payload.verification_status and payload.verification_status.strip().lower() == "verified":
+        certs = db.query(Certificate).filter(Certificate.intern_id == intern.id).all()
+        if not certs and not intern.certificate:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot verify record: An internship certificate has not been issued for this intern yet. Please issue and freeze the certificate first.",
+            )
+
+        unfrozen_certs = [c for c in certs if not c.is_frozen]
+        if unfrozen_certs:
+            cert_refs = ", ".join(c.certificate_number for c in unfrozen_certs)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot verify record without freezing the issued certificate ({cert_refs}). Please freeze the certificate first.",
+            )
+
+        lors = db.query(LOR).filter(LOR.intern_id == intern.id).all()
+        unfrozen_lors = [l for l in lors if not l.is_frozen]
+        if unfrozen_lors:
+            lor_refs = ", ".join(l.reference_number or f"LOR #{l.id}" for l in unfrozen_lors)
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot verify record without freezing the issued Letter of Recommendation ({lor_refs}). Please freeze the LOR first.",
+            )
+
     intern.verification_status = payload.verification_status
     intern.verified_by = payload.verified_by.strip()
     intern.verification_date = payload.verification_date or date.today()
@@ -228,9 +255,23 @@ def verify_intern(
     db.commit()
     db.refresh(intern)
 
+    try:
+        from app.core.cache import version_manager, cache_manager
+        version_manager.bump_version("interns:list")
+        version_manager.bump_version("verification")
+        version_manager.bump_version("dashboard")
+        cache_manager._purge_files("interns", prefix="list_")
+        cache_manager._purge_files("verification")
+        cache_manager._purge_files("dashboard")
+        version_manager.bump_entity("intern", intern.id, additional_keys=[intern.intern_id, intern.email])
+        cache_manager._purge_files("interns", contains=f"_{intern.id}.")
+    except Exception:
+        pass
+
     return {
         "message": f"Record marked {intern.verification_status.lower()}",
         "verification_status": intern.verification_status,
         "verified_by": intern.verified_by,
         "verification_date": intern.verification_date,
     }
+

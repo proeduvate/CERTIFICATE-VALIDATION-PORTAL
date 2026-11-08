@@ -219,6 +219,21 @@ def issue_lor(
     db.refresh(intern)
     db.refresh(lor_record)
 
+    try:
+        from app.core.cache import version_manager, cache_manager
+        version_manager.bump_version("interns:list")
+        version_manager.bump_version("lors:list")
+        version_manager.bump_version("dashboard")
+        version_manager.bump_version("verification")
+        cache_manager._purge_files("interns", prefix="list_")
+        cache_manager._purge_files("lors", prefix="list_")
+        cache_manager._purge_files("dashboard")
+        cache_manager._purge_files("verification")
+        version_manager.bump_entity("intern", intern.id)
+        cache_manager._purge_files("interns", contains=f"_{intern.id}.")
+    except Exception:
+        pass
+
     return LorDetailResponse(
         id=lor_record.id,
         intern_id=intern.id,
@@ -501,6 +516,21 @@ def freeze_lor(
 
     db.commit()
 
+    try:
+        from app.core.cache import version_manager, cache_manager
+        version_manager.bump_version("interns:list")
+        version_manager.bump_version("lors:list")
+        version_manager.bump_version("dashboard")
+        version_manager.bump_version("verification")
+        cache_manager._purge_files("interns", prefix="list_")
+        cache_manager._purge_files("lors", prefix="list_")
+        cache_manager._purge_files("dashboard")
+        cache_manager._purge_files("verification")
+        version_manager.bump_entity("intern", intern.id)
+        cache_manager._purge_files("interns", contains=f"_{intern.id}.")
+    except Exception:
+        pass
+
     return {"message": "LOR frozen successfully!", "is_frozen": True}
 
 
@@ -527,6 +557,21 @@ def unfreeze_lor(
         lor_rec.file_data = None
 
     db.commit()
+
+    try:
+        from app.core.cache import version_manager, cache_manager
+        version_manager.bump_version("interns:list")
+        version_manager.bump_version("lors:list")
+        version_manager.bump_version("dashboard")
+        version_manager.bump_version("verification")
+        cache_manager._purge_files("interns", prefix="list_")
+        cache_manager._purge_files("lors", prefix="list_")
+        cache_manager._purge_files("dashboard")
+        cache_manager._purge_files("verification")
+        version_manager.bump_entity("intern", intern.id)
+        cache_manager._purge_files("interns", contains=f"_{intern.id}.")
+    except Exception:
+        pass
 
     return {"message": "LOR unfrozen successfully!", "is_frozen": False}
 
@@ -601,6 +646,21 @@ def upload_lor_canvas(
         lor_rec.file_name = f"{ref_no}.pdf"
 
     db.commit()
+
+    try:
+        from app.core.cache import version_manager, cache_manager
+        version_manager.bump_version("interns:list")
+        version_manager.bump_version("lors:list")
+        version_manager.bump_version("dashboard")
+        version_manager.bump_version("verification")
+        cache_manager._purge_files("interns", prefix="list_")
+        cache_manager._purge_files("lors", prefix="list_")
+        cache_manager._purge_files("dashboard")
+        cache_manager._purge_files("verification")
+        version_manager.bump_entity("intern", intern.id)
+        cache_manager._purge_files("interns", contains=f"_{intern.id}.")
+    except Exception:
+        pass
 
     return {"message": "Captured LOR canvas successfully saved as PDF to DB!"}
 

@@ -82,6 +82,7 @@ class InternBase(BaseModel):
     training_feedback: str | None = Field(default=None, max_length=1000)
     experience_feedback: str | None = Field(default=None, max_length=1000)
     rating: int | None = Field(default=None, ge=1, le=5)
+    lor_skipped: bool | None = Field(default=False)
 
 
 class InternCreate(InternBase):
@@ -140,12 +141,23 @@ class InternUpdate(BaseModel):
     verification_date: date | None = None
     remarks: str | None = Field(default=None, max_length=500)
     submission_status: str | None = Field(default=None, max_length=100)
+    lor_skipped: bool | None = None
 
 
 class InternResponse(InternBase):
     id: int
+    lor_skipped: bool = False
+    has_certificate: bool = False
+    certificate_id: int | None = None
+    certificate_number: str | None = None
+    is_certificate_frozen: bool = False
+    has_lor: bool = False
+    lor_id: int | None = None
+    lor_reference: str | None = None
+    is_lor_frozen: bool = False
 
     model_config = {"from_attributes": True}
+
 
 
 class InternExtendRequest(BaseModel):

@@ -47,6 +47,21 @@ export default function VerifyInternModal({ intern, onClose, onVerified }) {
         if (!form.code.trim()) next.code = 'The verification code is required';
         if (!form.verifiedBy.trim()) next.verifiedBy = 'Record who is signing this off';
 
+        if (form.status === 'Verified') {
+            if (intern && !intern.has_certificate) {
+                setFormError('Cannot verify record: An internship certificate has not been issued for this intern. Please issue and freeze the certificate first.');
+                return;
+            }
+            if (intern && intern.has_certificate && !intern.is_certificate_frozen) {
+                setFormError('Cannot verify record without freezing the issued certificate first. Please freeze the certificate before verifying.');
+                return;
+            }
+            if (intern && intern.has_lor && !intern.is_lor_frozen) {
+                setFormError('Cannot verify record without freezing the issued Letter of Recommendation (LOR) first. Please freeze the LOR before verifying.');
+                return;
+            }
+        }
+
         setErrors(next);
         if (Object.keys(next).length > 0) return;
 
@@ -78,6 +93,10 @@ export default function VerifyInternModal({ intern, onClose, onVerified }) {
         }
     };
 
+    const isUnfrozen = intern && form.status === 'Verified' && intern.has_certificate && !intern.is_certificate_frozen;
+    const isNoCert = intern && form.status === 'Verified' && !intern.has_certificate;
+    const isLorUnfrozen = intern && form.status === 'Verified' && intern.has_lor && !intern.is_lor_frozen;
+
     return (
         <Modal
             open
@@ -95,6 +114,7 @@ export default function VerifyInternModal({ intern, onClose, onVerified }) {
                         variant="primary"
                         icon="shieldCheck"
                         loading={saving}
+                        disabled={saving || isUnfrozen || isNoCert || isLorUnfrozen}
                         onClick={handleSubmit}
                     >
                         Confirm
@@ -105,6 +125,24 @@ export default function VerifyInternModal({ intern, onClose, onVerified }) {
             <form onSubmit={handleSubmit} noValidate className="verify-form">
                 {formError && <Alert variant="danger">{formError}</Alert>}
 
+                {isNoCert && (
+                    <Alert variant="warning">
+                        <strong>No Certificate Issued:</strong> An internship certificate has not been issued for {intern?.name}. You must issue and freeze a certificate before marking this record as Verified.
+                    </Alert>
+                )}
+
+                {isUnfrozen && (
+                    <Alert variant="danger">
+                        <strong>Freeze Required:</strong> The issued certificate ({intern?.certificate_number || 'Certificate'}) is not yet frozen. You must freeze the certificate before this record can be verified.
+                    </Alert>
+                )}
+
+                {isLorUnfrozen && (
+                    <Alert variant="warning">
+                        <strong>LOR Freeze Required:</strong> The issued Letter of Recommendation ({intern?.lor_reference || 'LOR'}) is not yet frozen. Please freeze it before marking this record as Verified.
+                    </Alert>
+                )}
+
                 <Select
                     label="Outcome"
                     value={form.status}
@@ -112,6 +150,7 @@ export default function VerifyInternModal({ intern, onClose, onVerified }) {
                     options={VERIFICATION_STATUS}
                     hint="What this record's verification status becomes."
                 />
+
 
                 <Input
                     label="Verified by"

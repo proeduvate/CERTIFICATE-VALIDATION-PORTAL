@@ -197,9 +197,10 @@ export default function LorFormModal({ initialInternId = null, onClose, onSaved 
                             setErrors((e) => ({ ...e, intern_id: undefined }));
                             setFormError('');
                         }}
+                        onlyCompleted={true}
                         error={errors.intern_id}
                         required
-                        hint="Search intern by name, ID, or department to generate their recommendation letter."
+                        hint="Search interns who have completed their internship to generate their recommendation letter."
                     />
                 </div>
 

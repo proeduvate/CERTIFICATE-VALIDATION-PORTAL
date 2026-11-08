@@ -1,4 +1,6 @@
 import json
+import os
+from pathlib import Path
 from typing import Optional, Union
 
 from pydantic_settings import BaseSettings
@@ -81,16 +83,23 @@ class Settings(BaseSettings):
                 cleaned.append(item.rstrip("/"))
         return cleaned
 
+    # Cache system configuration
+    CACHE_DIR: str = os.path.join(
+        os.path.expanduser("~"),
+        "Documents",
+        "certificate_validation_portal_user_files",
+    )
+    CACHE_TTL_DAYS: int = 10
+    CACHE_ENABLED: bool = True
+
     @property
     def upload_dir(self) -> str:
-        import os
-        import tempfile
-
         target = self.UPLOAD_DIR
         try:
             os.makedirs(target, exist_ok=True)
             return target
         except OSError:
+            import tempfile
             tmp_target = os.path.join(tempfile.gettempdir(), self.UPLOAD_DIR)
             try:
                 os.makedirs(tmp_target, exist_ok=True)
@@ -98,6 +107,17 @@ class Settings(BaseSettings):
                 pass
             return tmp_target
 
+    @property
+    def cache_dir(self) -> str:
+        target = self.CACHE_DIR
+        try:
+            os.makedirs(target, exist_ok=True)
+            return target
+        except OSError:
+            import tempfile
+            fallback = os.path.join(tempfile.gettempdir(), "certificate_validation_portal_user_files")
+            os.makedirs(fallback, exist_ok=True)
+            return fallback
 
     class Config:
         env_file = ".env"

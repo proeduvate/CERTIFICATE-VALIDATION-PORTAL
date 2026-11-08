@@ -12,6 +12,7 @@ import ProtectedRoute from './routes/ProtectedRoute';
 import Home from './pages/Home/Home';
 import Verify from './pages/Verify/Verify';
 import SubmitDocuments from './pages/SubmitDocuments/SubmitDocuments';
+import OnboardingForm from './pages/Onboarding/OnboardingForm';
 import Login from './pages/Login/Login';
 import ForgotPassword from './pages/Login/ForgotPassword';
 import DashboardHome from './pages/Dashboard/DashboardHome';
@@ -49,6 +50,9 @@ export default function App() {
                                     <Route path="verify/*" element={<Verify />} />
                                     <Route path="submit-documents" element={<SubmitDocuments />} />
                                     <Route path="submit-documents/*" element={<SubmitDocuments />} />
+                                    <Route path="onboard" element={<OnboardingForm />} />
+                                    <Route path="onboarding" element={<OnboardingForm />} />
+                                    <Route path="onboarding-form" element={<OnboardingForm />} />
                                 </Route>
 
                                 <Route path="/login" element={<Login />} />

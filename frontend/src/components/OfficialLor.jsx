@@ -23,16 +23,23 @@ export function getOrdinalSuffix(day) {
 
 export function formatOrdinalDate(dateStr) {
     if (!dateStr) return '';
-    const dateObj = new Date(dateStr);
+    let dateObj;
+    if (typeof dateStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateStr.trim())) {
+        const [y, m, d] = dateStr.trim().split('-').map(Number);
+        dateObj = new Date(y, m - 1, d);
+    } else {
+        dateObj = new Date(dateStr);
+    }
     if (isNaN(dateObj.getTime())) return String(dateStr);
 
     const day = dateObj.getDate();
     const month = dateObj.toLocaleString('en-US', { month: 'long' });
-    return `${day}${getOrdinalSuffix(day)} ${month}`;
+    const year = dateObj.getFullYear();
+    return `${day}${getOrdinalSuffix(day)} ${month} ${year}`;
 }
 
 export function formatLorDateRange(startDate, endDate) {
-    if (!startDate && !endDate) return '21st January to 21st April';
+    if (!startDate && !endDate) return '21st January 2026 to 21st April 2026';
     const s = formatOrdinalDate(startDate);
     const e = formatOrdinalDate(endDate);
     if (s && e) return `${s} to ${e}`;
@@ -41,7 +48,13 @@ export function formatLorDateRange(startDate, endDate) {
 
 export function formatLorIssueDate(dateVal) {
     if (!dateVal) return 'July 27, 2026';
-    const dateObj = new Date(dateVal);
+    let dateObj;
+    if (typeof dateVal === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateVal.trim())) {
+        const [y, m, d] = dateVal.trim().split('-').map(Number);
+        dateObj = new Date(y, m - 1, d);
+    } else {
+        dateObj = new Date(dateVal);
+    }
     if (isNaN(dateObj.getTime())) return String(dateVal);
 
     const day = dateObj.getDate();

@@ -12,10 +12,10 @@ import OfficialCertificate, { formatCertificateId } from '../../components/Offic
 /**
  * Issue an internship certificate using ProEduvate's predefined official template.
  */
-export default function CertificateFormModal({ onClose, onSaved }) {
+export default function CertificateFormModal({ initialInternId = null, onClose, onSaved }) {
     const toast = useToast();
     const [form, setForm] = useState({
-        intern_id: '',
+        intern_id: initialInternId ? String(initialInternId) : '',
         issue_date: new Date().toISOString().slice(0, 10),
     });
     const [certificateType, setCertificateType] = useState('completion');
@@ -185,9 +185,10 @@ export default function CertificateFormModal({ onClose, onSaved }) {
                             setFormError('');
                         }}
                         eligibleForCertificate={true}
+                        onlyCompleted={true}
                         error={errors.intern_id}
                         required
-                        hint="Search eligible active/completed candidates who submitted document collection form."
+                        hint="Search candidates who have completed the internship and submitted the document collection form."
                     />
                 </div>
 

@@ -149,7 +149,13 @@ export function deleteInternDocument(internId, kind) {
 
 /** Type-ahead source for the intern pickers. */
 export function searchInternOptions(
-    { q = '', limit = 20, includeCompleted = true, eligibleForCertificate = false } = {},
+    {
+        q = '',
+        limit = 20,
+        includeCompleted = true,
+        eligibleForCertificate = false,
+        onlyCompleted = false,
+    } = {},
     options,
 ) {
     return api.get('/interns/options', {
@@ -159,6 +165,7 @@ export function searchInternOptions(
             limit,
             include_completed: includeCompleted,
             eligible_for_certificate: eligibleForCertificate,
+            only_completed: onlyCompleted,
         },
     });
 }
@@ -209,3 +216,14 @@ export function submitPublicDocuments(ref, formData) {
 export function deleteInternSubmission(internId) {
     return api.delete(`/interns/${internId}/submission`);
 }
+
+/** Skip LOR requirement to allow verifying with Certificate only (Admin only). */
+export function skipLorForIntern(internId) {
+    return api.post(`/interns/${internId}/skip-lor`);
+}
+
+/** Restore LOR requirement for intern (Admin only). */
+export function unskipLorForIntern(internId) {
+    return api.post(`/interns/${internId}/unskip-lor`);
+}
+

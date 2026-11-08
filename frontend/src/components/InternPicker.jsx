@@ -26,6 +26,7 @@ export default function InternPicker({
     required = false,
     includeCompleted = true,
     eligibleForCertificate = false,
+    onlyCompleted = false,
     hint,
 }) {
     const inputId = useId();
@@ -47,10 +48,10 @@ export default function InternPicker({
     const { data, loading } = useAsync(
         (signal) =>
             searchInternOptions(
-                { q: debounced, includeCompleted, eligibleForCertificate },
+                { q: debounced, includeCompleted, eligibleForCertificate, onlyCompleted },
                 { signal },
             ),
-        [debounced, includeCompleted, eligibleForCertificate],
+        [debounced, includeCompleted, eligibleForCertificate, onlyCompleted],
         { enabled: open },
     );
 

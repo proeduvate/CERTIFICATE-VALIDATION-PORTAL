@@ -12,8 +12,10 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.security import get_current_user, require_admin
+from app.core.cache import version_manager, cache_manager
 from app.db.session import get_db
 from app.models.certificate import Certificate
+from app.models.intern import Intern
 from app.models.user import User
 from app.schemas.certificate import (
     CertificateCreate,
@@ -192,8 +194,29 @@ def create_certificate(
         )
 
     db.add(new_certificate)
+
+    # Also update the intern model's certificate column
+    intern = db.query(Intern).filter(Intern.id == new_certificate.intern_id).first()
+    if intern:
+        intern.certificate = new_certificate.certificate_number
+
     db.commit()
     db.refresh(new_certificate)
+
+    try:
+        version_manager.bump_version("interns:list")
+        version_manager.bump_version("certificates:list")
+        version_manager.bump_version("dashboard")
+        version_manager.bump_version("verification")
+        cache_manager._purge_files("interns", prefix="list_")
+        cache_manager._purge_files("certificates", prefix="list_")
+        cache_manager._purge_files("dashboard")
+        cache_manager._purge_files("verification")
+        if new_certificate.intern_id:
+            version_manager.bump_entity("intern", new_certificate.intern_id)
+            cache_manager._purge_files("interns", contains=f"_{new_certificate.intern_id}.")
+    except Exception:
+        pass
 
     return new_certificate
 
@@ -254,9 +277,28 @@ def delete_certificate(
     current_user: User = Depends(require_admin),
 ):
     certificate = _get_or_404(db, certificate_id)
+    intern_id = certificate.intern_id
+    intern = db.query(Intern).filter(Intern.id == intern_id).first() if intern_id else None
+    if intern and intern.certificate == certificate.certificate_number:
+        intern.certificate = None
 
     db.delete(certificate)
     db.commit()
+
+    try:
+        version_manager.bump_version("interns:list")
+        version_manager.bump_version("certificates:list")
+        version_manager.bump_version("dashboard")
+        version_manager.bump_version("verification")
+        cache_manager._purge_files("interns", prefix="list_")
+        cache_manager._purge_files("certificates", prefix="list_")
+        cache_manager._purge_files("dashboard")
+        cache_manager._purge_files("verification")
+        if intern_id:
+            version_manager.bump_entity("intern", intern_id)
+            cache_manager._purge_files("interns", contains=f"_{intern_id}.")
+    except Exception:
+        pass
 
     return {"message": "Certificate deleted successfully"}
 
@@ -541,6 +583,21 @@ def freeze_certificate(
     certificate.is_frozen = True
     db.commit()
 
+    try:
+        version_manager.bump_version("interns:list")
+        version_manager.bump_version("certificates:list")
+        version_manager.bump_version("dashboard")
+        version_manager.bump_version("verification")
+        cache_manager._purge_files("interns", prefix="list_")
+        cache_manager._purge_files("certificates", prefix="list_")
+        cache_manager._purge_files("dashboard")
+        cache_manager._purge_files("verification")
+        if certificate.intern_id:
+            version_manager.bump_entity("intern", certificate.intern_id)
+            cache_manager._purge_files("interns", contains=f"_{certificate.intern_id}.")
+    except Exception:
+        pass
+
     return {"message": "Certificate frozen successfully!", "is_frozen": True}
 
 
@@ -566,6 +623,21 @@ def unfreeze_certificate(
     certificate.image_data = None
     certificate.file_data = None
     db.commit()
+
+    try:
+        version_manager.bump_version("interns:list")
+        version_manager.bump_version("certificates:list")
+        version_manager.bump_version("dashboard")
+        version_manager.bump_version("verification")
+        cache_manager._purge_files("interns", prefix="list_")
+        cache_manager._purge_files("certificates", prefix="list_")
+        cache_manager._purge_files("dashboard")
+        cache_manager._purge_files("verification")
+        if certificate.intern_id:
+            version_manager.bump_entity("intern", certificate.intern_id)
+            cache_manager._purge_files("interns", contains=f"_{certificate.intern_id}.")
+    except Exception:
+        pass
 
     return {"message": "Certificate unfrozen successfully!", "is_frozen": False}
 

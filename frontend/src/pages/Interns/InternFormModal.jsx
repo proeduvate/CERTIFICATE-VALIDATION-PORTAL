@@ -16,6 +16,8 @@ import {
     updateIntern,
     uploadInternDocument,
 } from '../../services/interns';
+import { onboardInternFromBin } from '../../services/onboarding';
+import Icon from '../../components/ui/Icon';
 import { INTERN_STATUS, INTERNSHIP_MODES } from '../../config';
 import { formatDate, toDateInput } from '../../lib/format';
 
@@ -59,7 +61,38 @@ const MENTOR_OPTIONS = [
     'Sujith',
 ];
 
-function initialForm(intern) {
+function initialForm(intern, onboardingSubmission) {
+    if (onboardingSubmission) {
+        return {
+            name: onboardingSubmission.name ?? '',
+            email: onboardingSubmission.email ?? '',
+            intern_id: '',
+            college: onboardingSubmission.college ?? '',
+            department: onboardingSubmission.department ?? '',
+            year: onboardingSubmission.year ?? '',
+            dob: toDateInput(onboardingSubmission.dob),
+            location: onboardingSubmission.location ?? '',
+            mobile: onboardingSubmission.mobile ?? '',
+            linkedin: onboardingSubmission.linkedin ?? '',
+            github: onboardingSubmission.github ?? '',
+            referral_person: '',
+
+            organization: 'ProEduvate',
+            internship_role: 'Intern',
+            domain: '',
+            mentor: '',
+            mode: 'Online',
+            duration: '1',
+            start_date: toDateInput(new Date().toISOString().slice(0, 10)),
+            end_date: '',
+            status: 'Active',
+            responsibilities: '',
+            is_extended: false,
+            original_end_date: '',
+            extension_reason: '',
+            extension_duration: '',
+        };
+    }
     return {
         name: intern?.name ?? '',
         email: intern?.email ?? '',
@@ -93,18 +126,28 @@ function initialForm(intern) {
 
 export default function InternFormModal({
     intern,
+    onboardingSubmission,
     onClose,
     onSaved,
     onDocumentsChanged,
 }) {
     const toast = useToast();
     const isEdit = Boolean(intern);
+    const isOnboarding = Boolean(onboardingSubmission);
 
     const [section, setSection] = useState('identity');
-    const [form, setForm] = useState(() => initialForm(intern));
+    const [form, setForm] = useState(() => initialForm(intern, onboardingSubmission));
     const [errors, setErrors] = useState({});
     const [formError, setFormError] = useState('');
     const [saving, setSaving] = useState(false);
+
+    const handleAutoGenerateId = () => {
+        const yr = new Date().getFullYear().toString().slice(2);
+        const rand = Math.floor(1000 + Math.random() * 9000);
+        const generated = `PEV-INT-${yr}-${rand}`;
+        setForm((current) => ({ ...current, intern_id: generated }));
+        setErrors((current) => ({ ...current, intern_id: undefined }));
+    };
 
     // Uploads apply immediately rather than on submit, so they are tracked
     // apart from the form fields.
@@ -131,6 +174,7 @@ export default function InternFormModal({
 
         if (!form.department.trim()) next.department = 'Department is required';
         if (!form.college.trim()) next.college = 'College is required';
+        if (!form.intern_id?.trim()) next.intern_id = 'Intern ID is required';
 
         if (!form.organization?.trim()) next.organization = 'Organization is required';
         if (!form.internship_role?.trim()) next.internship_role = 'Role is required';
@@ -148,7 +192,7 @@ export default function InternFormModal({
 
         if (Object.keys(next).length > 0) {
             // Jump to the section holding the first problem so the user can see it.
-            if (next.name || next.email || next.department || next.college)
+            if (next.name || next.email || next.department || next.college || next.intern_id)
                 setSection('identity');
             else if (
                 next.organization ||
@@ -177,13 +221,26 @@ export default function InternFormModal({
         try {
             const payload = toInternPayload(form);
 
-            if (isEdit) await updateIntern(intern.id, payload);
-            else await createIntern(payload);
+            if (isOnboarding) {
+                await onboardInternFromBin(onboardingSubmission.id, payload);
+                toast.success(
+                    'Candidate onboarded successfully',
+                    `${form.name} is now added to the active interns roster.`,
+                );
+            } else if (isEdit) {
+                await updateIntern(intern.id, payload);
+                toast.success(
+                    'Intern updated',
+                    `${form.name} has been saved.`,
+                );
+            } else {
+                await createIntern(payload);
+                toast.success(
+                    'Intern created',
+                    `${form.name} has been saved.`,
+                );
+            }
 
-            toast.success(
-                isEdit ? 'Intern updated' : 'Intern created',
-                `${form.name} has been saved.`,
-            );
             onSaved();
         } catch (error) {
             setFormError(error?.message ?? 'Could not save this record.');
@@ -197,11 +254,19 @@ export default function InternFormModal({
             open
             onClose={onClose}
             size="lg"
-            title={isEdit ? `Edit ${intern.name}` : 'Add a new intern'}
+            title={
+                isOnboarding
+                    ? `Onboard Candidate — ${onboardingSubmission.name}`
+                    : isEdit
+                      ? `Edit ${intern.name}`
+                      : 'Add a new intern'
+            }
             description={
-                isEdit
-                    ? 'Update this record. Fields left blank keep their stored value.'
-                    : 'Required fields must be completed before saving.'
+                isOnboarding
+                    ? 'Candidate submitted via open form. Complete organizational fields to activate their roster entry.'
+                    : isEdit
+                      ? 'Update this record. Fields left blank keep their stored value.'
+                      : 'Required fields must be completed before saving.'
             }
             closeOnBackdrop={false}
             footer={
@@ -215,7 +280,7 @@ export default function InternFormModal({
                         loading={saving}
                         onClick={handleSubmit}
                     >
-                        {isEdit ? 'Save changes' : 'Create intern'}
+                        {isOnboarding ? 'Complete Onboarding' : isEdit ? 'Save changes' : 'Create intern'}
                     </Button>
                 </>
             }
@@ -238,6 +303,18 @@ export default function InternFormModal({
                 <div className="form-modal__panel">
                     {section === 'identity' && (
                         <div className="form-grid">
+                            {isOnboarding && (
+                                <div className="form-grid__full">
+                                    <Alert variant="info" icon="inbox">
+                                        <div>
+                                            <strong>Applicant details pre-filled from Onboarding Form</strong>
+                                            <div style={{ fontSize: '0.85rem', marginTop: '0.2rem' }}>
+                                                Review the candidate's personal and academic details below. Assign a unique <strong>Intern ID</strong>, then switch to the <strong>Internship</strong> tab to configure placement details (Role, Mentor, Dates, Duration, etc.).
+                                            </div>
+                                        </div>
+                                    </Alert>
+                                </div>
+                            )}
                             <Input
                                 label="Full name"
                                 value={form.name}
@@ -265,14 +342,30 @@ export default function InternFormModal({
                                 placeholder="e.g. +91 9876543210"
                                 maxLength={20}
                             />
-                            <Input
-                                label="Intern ID"
-                                value={form.intern_id}
-                                onChange={set('intern_id')}
-                                placeholder="PEV-INT-000124"
-                                hint="Must be unique across all interns."
-                                maxLength={100}
-                            />
+                            <div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
+                                    <label className="field__label" style={{ margin: 0 }}>
+                                        Intern ID <span className="field__required">*</span>
+                                    </label>
+                                    <button
+                                        type="button"
+                                        className="btn btn--secondary btn--sm"
+                                        style={{ padding: '2px 8px', fontSize: '0.75rem', height: 'auto', minHeight: 'unset' }}
+                                        onClick={handleAutoGenerateId}
+                                    >
+                                        <Icon name="zap" size={12} /> Auto ID
+                                    </button>
+                                </div>
+                                <Input
+                                    value={form.intern_id}
+                                    onChange={set('intern_id')}
+                                    placeholder="e.g. PEV-INT-26-4821"
+                                    hint="Must be unique across all interns."
+                                    error={errors.intern_id}
+                                    maxLength={100}
+                                    required
+                                />
+                            </div>
                             <Input
                                 label="Date of birth"
                                 type="date"
@@ -453,9 +546,9 @@ export default function InternFormModal({
                                 </Alert>
                             ) : (
                                 <Alert variant="warning" className="form-modal__alert">
-                                    Documents attach to an existing record, so create the
-                                    intern first and then reopen this dialog to upload
-                                    them.
+                                    {isOnboarding
+                                        ? 'Documents attach to an active intern record. Complete onboarding to create the intern profile first, then upload letters and documents.'
+                                        : 'Documents attach to an existing record, so create the intern first and then reopen this dialog to upload them.'}
                                 </Alert>
                             )}
 

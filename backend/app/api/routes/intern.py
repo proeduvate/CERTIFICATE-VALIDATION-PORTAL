@@ -17,7 +17,7 @@ from fastapi import (
 from fastapi.responses import FileResponse
 from openpyxl import Workbook
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.security import get_current_user, require_admin
 from app.db.session import get_db
@@ -85,7 +85,12 @@ def get_all_interns(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    return db.query(Intern).order_by(Intern.id.desc()).all()
+    return (
+        db.query(Intern)
+        .options(selectinload(Intern.certificates), selectinload(Intern.lors))
+        .order_by(Intern.id.desc())
+        .all()
+    )
 
 
 @router.post(
@@ -182,6 +187,7 @@ def get_intern_options(
     limit: int = Query(20, ge=1, le=100),
     include_completed: bool = Query(True),
     eligible_for_certificate: bool = Query(False),
+    only_completed: bool = Query(False),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -195,8 +201,8 @@ def get_intern_options(
     query = db.query(Intern)
 
     if eligible_for_certificate:
-        # 1. Must not be terminated
-        query = query.filter((Intern.status.is_(None)) | (func.lower(Intern.status) != "terminated"))
+        # 1. Must be Completed
+        query = query.filter(func.lower(Intern.status) == "completed")
 
         # 2. Must have submitted document collection form
         query = query.filter(
@@ -208,9 +214,12 @@ def get_intern_options(
         # 3. Must not already have a certificate issued
         cert_subq = db.query(Certificate.intern_id).subquery()
         query = query.filter(Intern.id.not_in(cert_subq))
+    elif only_completed:
+        # Must have completed the internship
+        query = query.filter(func.lower(Intern.status) == "completed")
     elif not include_completed:
         query = query.filter(
-            (Intern.status.is_(None)) | (Intern.status != "Completed")
+            (Intern.status.is_(None)) | (func.lower(Intern.status) != "completed")
         )
 
     term = q.strip()
@@ -228,11 +237,18 @@ def get_intern_options(
 
     intern_ids = [intern.id for intern in rows]
     cert_intern_ids = set()
+    lor_intern_ids = set()
     if intern_ids:
         cert_intern_ids = set(
             c[0]
             for c in db.query(Certificate.intern_id)
             .filter(Certificate.intern_id.in_(intern_ids))
+            .all()
+        )
+        lor_intern_ids = set(
+            l[0]
+            for l in db.query(LOR.intern_id)
+            .filter(LOR.intern_id.in_(intern_ids))
             .all()
         )
 
@@ -248,10 +264,9 @@ def get_intern_options(
                 "status": intern.status,
                 "is_extended": intern.is_extended,
                 "has_certificate": intern.id in cert_intern_ids,
-                "has_lor": bool(intern.lor),
+                "has_lor": (intern.id in lor_intern_ids) or bool(intern.lor),
             }
             for intern in rows
-
         ],
     }
 
@@ -510,6 +525,12 @@ def submit_public_documents(
     db.commit()
     db.refresh(intern)
 
+    try:
+        from app.core.cache import version_manager
+        version_manager.bump_entity("intern", intern.id, additional_keys=[intern.intern_id, intern.email])
+    except Exception:
+        pass
+
     return {
         "message": "Documents and feedback submitted successfully!",
         "submission_status": intern.submission_status,
@@ -548,15 +569,78 @@ def delete_intern_submission(
     db.commit()
     db.refresh(intern)
 
+    try:
+        from app.core.cache import version_manager
+        version_manager.bump_entity("intern", intern.id, additional_keys=[intern.intern_id, intern.email])
+    except Exception:
+        pass
+
     return {
         "message": "Submission deleted successfully. You can now resend the submission link to the intern.",
         "submission_status": intern.submission_status,
     }
 
 
+@router.post("/{intern_id}/skip-lor")
+def skip_lor_for_intern(
+    intern_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    intern = _get_or_404(db, intern_id)
+    intern.lor_skipped = True
+    db.commit()
+    db.refresh(intern)
+
+    try:
+        from app.core.cache import version_manager, cache_manager
+        version_manager.bump_entity("intern", intern.id, additional_keys=[intern.intern_id, intern.email])
+        version_manager.bump_version("interns:list")
+        version_manager.bump_version("dashboard")
+        cache_manager._purge_files("interns", prefix="list_")
+        cache_manager._purge_files("interns", contains=f"_{intern.id}.")
+        cache_manager._purge_files("dashboard")
+    except Exception:
+        pass
+
+    return {
+        "message": f"LOR skipped for {intern.name}. Intern moved to verification queue.",
+        "lor_skipped": True,
+    }
+
+
+@router.post("/{intern_id}/unskip-lor")
+def unskip_lor_for_intern(
+    intern_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin),
+):
+    intern = _get_or_404(db, intern_id)
+    intern.lor_skipped = False
+    db.commit()
+    db.refresh(intern)
+
+    try:
+        from app.core.cache import version_manager, cache_manager
+        version_manager.bump_entity("intern", intern.id, additional_keys=[intern.intern_id, intern.email])
+        version_manager.bump_version("interns:list")
+        version_manager.bump_version("dashboard")
+        cache_manager._purge_files("interns", prefix="list_")
+        cache_manager._purge_files("interns", contains=f"_{intern.id}.")
+        cache_manager._purge_files("dashboard")
+    except Exception:
+        pass
+
+    return {
+        "message": f"LOR requirement restored for {intern.name}.",
+        "lor_skipped": False,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Single record
 # ---------------------------------------------------------------------------
+
 
 
 @router.get("/{intern_id}")

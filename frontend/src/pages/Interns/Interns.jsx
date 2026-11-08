@@ -31,6 +31,13 @@ import {
     reopenIntern,
     terminateIntern,
 } from '../../services/interns';
+import {
+    listOnboardingSubmissions,
+    getOnboardingStats,
+    rejectOnboardingSubmission,
+    deleteOnboardingSubmission,
+} from '../../services/onboarding';
+import cn from '../../lib/cn';
 import { PAGE_SIZES, VERIFICATION_STATUS } from '../../config';
 import { formatDate, formatNumber, orEmpty } from '../../lib/format';
 import './interns.css';
@@ -54,6 +61,21 @@ export default function Interns() {
         (signal) => listInterns({ signal }),
         [],
     );
+
+    // View switcher tab: directory or onboarding bin
+    const mainTab = searchParams.get('tab') === 'onboarding' ? 'onboarding' : 'directory';
+    const onboardingStatusFilter = searchParams.get('onboardingStatus') ?? 'pending';
+
+    const [onboardingCandidate, setOnboardingCandidate] = useState(null);
+    const [onboardingSearch, setOnboardingSearch] = useState('');
+    const debouncedOnboardingSearch = useDebounce(onboardingSearch, 250);
+    const [onboardingList, setOnboardingList] = useState([]);
+    const [onboardingStats, setOnboardingStats] = useState({ pending: 0, onboarded: 0, rejected: 0, total: 0 });
+    const [loadingOnboarding, setLoadingOnboarding] = useState(false);
+    const [confirmRejectCandidate, setConfirmRejectCandidate] = useState(null);
+    const [rejectingCandidate, setRejectingCandidate] = useState(false);
+    const [confirmDeleteCandidate, setConfirmDeleteCandidate] = useState(null);
+    const [deletingCandidate, setDeletingCandidate] = useState(false);
 
     // Filters live in the URL so a filtered view can be shared and survives
     // a refresh — the topbar search and dashboard tiles both link into it.
@@ -80,7 +102,7 @@ export default function Interns() {
     const [extending, setExtending] = useState(null);
     const [viewingLor, setViewingLor] = useState(null);
 
-    const showForm = searchParams.get('new') === '1' || editing !== null;
+    const showForm = searchParams.get('new') === '1' || editing !== null || onboardingCandidate !== null;
 
     // Keep the input in step when the URL changes from elsewhere (the topbar
     // search, a dashboard tile). React's "adjust state on change" pattern,
@@ -300,27 +322,133 @@ export default function Interns() {
         }
     };
 
+    const loadOnboardingData = async () => {
+        setLoadingOnboarding(true);
+        try {
+            const [subs, st] = await Promise.all([
+                listOnboardingSubmissions({
+                    status: onboardingStatusFilter,
+                    q: debouncedOnboardingSearch || undefined,
+                }),
+                getOnboardingStats(),
+            ]);
+            setOnboardingList(subs);
+            setOnboardingStats(st);
+        } catch (err) {
+            console.error('Failed to load onboarding submissions', err);
+        } finally {
+            setLoadingOnboarding(false);
+        }
+    };
+
+    useEffect(() => {
+        getOnboardingStats().then(setOnboardingStats).catch(() => {});
+    }, []);
+
+    useEffect(() => {
+        if (mainTab === 'onboarding') {
+            loadOnboardingData();
+        }
+    }, [mainTab, onboardingStatusFilter, debouncedOnboardingSearch]);
+
+    const handleCopyFormLink = () => {
+        const url = `${window.location.origin}/onboard`;
+        navigator.clipboard.writeText(url);
+        toast.success(
+            'Form link copied!',
+            'Public onboarding form link copied to clipboard. Share with candidates.',
+        );
+    };
+
+    const handleRejectCandidate = async () => {
+        if (!confirmRejectCandidate) return;
+        setRejectingCandidate(true);
+        try {
+            await rejectOnboardingSubmission(confirmRejectCandidate.id);
+            toast.success(
+                'Candidate rejected',
+                `${confirmRejectCandidate.name} marked as rejected.`,
+            );
+            setConfirmRejectCandidate(null);
+            loadOnboardingData();
+        } catch (err) {
+            toast.error('Rejection failed', err?.message);
+        } finally {
+            setRejectingCandidate(false);
+        }
+    };
+
+    const handleDeleteCandidateSubmission = async () => {
+        if (!confirmDeleteCandidate) return;
+        setDeletingCandidate(true);
+        try {
+            await deleteOnboardingSubmission(confirmDeleteCandidate.id);
+            toast.success(
+                'Submission deleted',
+                `Application for ${confirmDeleteCandidate.name} was removed.`,
+            );
+            setConfirmDeleteCandidate(null);
+            loadOnboardingData();
+        } catch (err) {
+            toast.error('Deletion failed', err?.message);
+        } finally {
+            setDeletingCandidate(false);
+        }
+    };
+
+    const handleFormModalSaved = () => {
+        if (onboardingCandidate) {
+            setOnboardingCandidate(null);
+            loadOnboardingData();
+            reload();
+        } else {
+            closeForm();
+            reload();
+        }
+    };
+
+    const handleFormModalClose = () => {
+        if (onboardingCandidate) {
+            setOnboardingCandidate(null);
+        } else {
+            closeForm();
+        }
+    };
+
     return (
         <div className="page">
             <header className="page__header">
                 <div>
                     <h1 className="page__title">Interns</h1>
                     <p className="page__subtitle">
-                        {loading
-                            ? 'Loading records…'
-                            : `${formatNumber(filtered.length)} of ${formatNumber(records.length)} records`}
+                        {mainTab === 'onboarding'
+                            ? `Onboarding Bin: ${onboardingStats.pending} candidate${onboardingStats.pending === 1 ? '' : 's'} waiting for roster activation`
+                            : loading
+                              ? 'Loading records…'
+                              : `${formatNumber(filtered.length)} of ${formatNumber(records.length)} records`}
                     </p>
                 </div>
 
                 <div className="page__actions">
                     <Button
                         variant="secondary"
-                        icon="spreadsheet"
-                        onClick={handleExport}
-                        loading={exporting}
+                        icon="link"
+                        onClick={handleCopyFormLink}
+                        title="Copy public onboarding form link to clipboard"
                     >
-                        Export
+                        Share Form Link
                     </Button>
+
+                    {mainTab === 'directory' && (
+                        <Button
+                            variant="secondary"
+                            icon="spreadsheet"
+                            onClick={handleExport}
+                            loading={exporting}
+                        >
+                            Export
+                        </Button>
+                    )}
 
                     {isAdmin && (
                         <Button
@@ -334,63 +462,374 @@ export default function Interns() {
                 </div>
             </header>
 
-            {/* ---------------- Summary ---------------- */}
-            <div className="stat-grid">
-                <StatCard
-                    label="Total"
-                    value={formatNumber(stats.total)}
-                    icon="users"
-                    tint="brand"
-                    loading={loading}
-                />
-                <StatCard
-                    label="Active"
-                    value={formatNumber(stats.active)}
-                    icon="userCheck"
-                    tint="green"
-                    loading={loading}
-                />
-                <StatCard
-                    label="Completed"
-                    value={formatNumber(stats.completed)}
-                    icon="checkCircle"
-                    tint="brand"
-                    loading={loading}
-                />
-                <StatCard
-                    label="Pending verification"
-                    value={formatNumber(stats.pending)}
-                    icon="clock"
-                    tint="amber"
-                    loading={loading}
-                />
+            {/* ---------------- Main View Switcher ---------------- */}
+            <div className="interns-nav">
+                <button
+                    type="button"
+                    className={cn('interns-nav__tab', mainTab === 'directory' && 'interns-nav__tab--active')}
+                    onClick={() => {
+                        setSearchParams((params) => {
+                            const next = new URLSearchParams(params);
+                            next.delete('tab');
+                            return next;
+                        });
+                    }}
+                >
+                    <Icon name="users" size={16} />
+                    <span>Interns Directory</span>
+                    <span className="interns-nav__badge">{formatNumber(records.length)}</span>
+                </button>
+
+                <button
+                    type="button"
+                    className={cn('interns-nav__tab', mainTab === 'onboarding' && 'interns-nav__tab--active')}
+                    onClick={() => {
+                        setSearchParams((params) => {
+                            const next = new URLSearchParams(params);
+                            next.set('tab', 'onboarding');
+                            return next;
+                        });
+                    }}
+                >
+                    <Icon name="inbox" size={16} />
+                    <span>Onboarding Bin (Waiting for Onboard)</span>
+                    {onboardingStats?.pending > 0 && (
+                        <span className="interns-nav__badge interns-nav__badge--amber">
+                            {onboardingStats.pending} waiting
+                        </span>
+                    )}
+                </button>
             </div>
 
-            {/* ---------------- Filters ---------------- */}
-            <div className="interns-views">
-                <div className="segmented" role="group" aria-label="Which interns to show">
-                    {[
-                        { value: 'Active', label: 'Active', count: stats.active },
-                        { value: 'Extended', label: 'In Extension', count: stats.extended },
-                        { value: 'Completed', label: 'Completed', count: stats.completed },
-                        { value: 'Terminated', label: 'Terminated', count: stats.terminated },
-                        { value: 'All', label: 'Everyone', count: stats.total },
-                    ].map((view) => (
-                        <button
-                            key={view.value}
-                            type="button"
-                            className="segmented__item"
-                            aria-pressed={status === view.value}
-                            onClick={() => setFilter('status', view.value)}
-                        >
-                            {view.label}
-                            <span className="segmented__count">{view.count}</span>
-                        </button>
-                    ))}
-                </div>
-            </div>
+            {mainTab === 'onboarding' ? (
+                <>
+                    {/* ---------------- Onboarding Bin Metrics ---------------- */}
+                    <div className="stat-grid">
+                        <StatCard
+                            label="Waiting for Onboard"
+                            value={formatNumber(onboardingStats.pending)}
+                            icon="clock"
+                            tint="amber"
+                            loading={loadingOnboarding}
+                            meta="Pending admin review"
+                        />
+                        <StatCard
+                            label="Total Received"
+                            value={formatNumber(onboardingStats.total)}
+                            icon="inbox"
+                            tint="brand"
+                            loading={loadingOnboarding}
+                            meta="All applications"
+                        />
+                        <StatCard
+                            label="Onboarded to Roster"
+                            value={formatNumber(onboardingStats.onboarded)}
+                            icon="userCheck"
+                            tint="green"
+                            loading={loadingOnboarding}
+                            meta="Activated interns"
+                        />
+                        <StatCard
+                            label="Rejected"
+                            value={formatNumber(onboardingStats.rejected)}
+                            icon="userX"
+                            tint="neutral"
+                            loading={loadingOnboarding}
+                            meta="Archived applications"
+                        />
+                    </div>
 
-            <div className="toolbar">
+                    {/* ---------------- Onboarding Bin Toolbar ---------------- */}
+                    <div className="toolbar">
+                        <Input
+                            icon="search"
+                            type="search"
+                            placeholder="Search candidate name, email, college, department, location…"
+                            value={onboardingSearch}
+                            onChange={(e) => setOnboardingSearch(e.target.value)}
+                            fieldClassName="toolbar__search"
+                            aria-label="Search candidates in bin"
+                        />
+
+                        <div className="toolbar__filters">
+                            <Select
+                                value={onboardingStatusFilter}
+                                onChange={(e) => {
+                                    const nextStatus = e.target.value;
+                                    setSearchParams((params) => {
+                                        const next = new URLSearchParams(params);
+                                        if (nextStatus === 'pending') next.delete('onboardingStatus');
+                                        else next.set('onboardingStatus', nextStatus);
+                                        return next;
+                                    });
+                                }}
+                                aria-label="Filter by onboarding status"
+                                options={[
+                                    { value: 'pending', label: `Waiting for Onboard (${onboardingStats.pending})` },
+                                    { value: 'onboarded', label: `Onboarded (${onboardingStats.onboarded})` },
+                                    { value: 'rejected', label: `Rejected (${onboardingStats.rejected})` },
+                                    { value: 'all', label: `All Applications (${onboardingStats.total})` },
+                                ]}
+                            />
+
+                            <Button
+                                variant="secondary"
+                                icon="link"
+                                onClick={handleCopyFormLink}
+                            >
+                                Copy Form Link
+                            </Button>
+                        </div>
+                    </div>
+
+                    {/* ---------------- Onboarding Bin Table ---------------- */}
+                    <Card>
+                        {loadingOnboarding ? (
+                            <LoadingBlock label="Loading onboarding submissions…" />
+                        ) : onboardingList.length === 0 ? (
+                            <EmptyState
+                                icon="inbox"
+                                title={
+                                    onboardingStatusFilter === 'pending'
+                                        ? 'No candidates waiting for onboarding'
+                                        : 'No submissions found'
+                                }
+                                message={
+                                    onboardingStatusFilter === 'pending'
+                                        ? 'When prospective interns submit the open onboarding form, their applications appear here in the admin bin awaiting role and mentor assignment.'
+                                        : 'No candidate records match your current filter.'
+                                }
+                                action={
+                                    <Button variant="secondary" icon="link" onClick={handleCopyFormLink}>
+                                        Copy Onboarding Form Link
+                                    </Button>
+                                }
+                            />
+                        ) : (
+                            <div className="table-scroll">
+                                <table className="table">
+                                    <thead>
+                                        <tr>
+                                            <th>Candidate</th>
+                                            <th>Academics</th>
+                                            <th>Location</th>
+                                            <th>Profiles</th>
+                                            <th>Submitted</th>
+                                            <th>Status</th>
+                                            <th style={{ textAlign: 'right' }}>Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {onboardingList.map((item) => (
+                                            <tr key={item.id}>
+                                                <td>
+                                                    <div className="onboarding-candidate-cell">
+                                                        <Avatar name={item.name} size="md" />
+                                                        <div className="onboarding-candidate-cell__info">
+                                                            <div className="onboarding-candidate-cell__name">{item.name}</div>
+                                                            <div className="onboarding-candidate-cell__sub">
+                                                                <a href={`mailto:${item.email}`} style={{ color: 'inherit' }}>{item.email}</a>
+                                                                <span>•</span>
+                                                                <a href={`tel:${item.mobile}`} style={{ color: 'inherit' }}>{item.mobile}</a>
+                                                            </div>
+                                                            {item.dob && (
+                                                                <div className="text-2xs text-muted" style={{ marginTop: '2px' }}>
+                                                                    DOB: {formatDate(item.dob)}
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                </td>
+
+                                                <td>
+                                                    <div style={{ fontWeight: 500, color: 'var(--text-primary)' }}>
+                                                        {item.college}
+                                                    </div>
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '3px' }}>
+                                                        <span className="text-xs text-muted">{item.department}</span>
+                                                        <span className="onboarding-year-pill">Year {item.year}</span>
+                                                    </div>
+                                                </td>
+
+                                                <td>
+                                                    <div className="text-sm">
+                                                        {item.location ? (
+                                                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                                                <Icon name="mapPin" size={13} className="text-muted" />
+                                                                {item.location}
+                                                            </span>
+                                                        ) : (
+                                                            <span className="text-muted text-xs">—</span>
+                                                        )}
+                                                    </div>
+                                                </td>
+
+                                                <td>
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                                        {item.linkedin ? (
+                                                            <a
+                                                                href={item.linkedin.startsWith('http') ? item.linkedin : `https://${item.linkedin}`}
+                                                                target="_blank"
+                                                                rel="noreferrer"
+                                                                className="onboarding-link-pill onboarding-link-pill--linkedin"
+                                                                title="Open LinkedIn profile"
+                                                            >
+                                                                <Icon name="linkedin" size={13} />
+                                                                LinkedIn
+                                                            </a>
+                                                        ) : (
+                                                            <span className="text-muted text-xs">—</span>
+                                                        )}
+
+                                                        {item.github && (
+                                                            <a
+                                                                href={item.github.startsWith('http') ? item.github : `https://${item.github}`}
+                                                                target="_blank"
+                                                                rel="noreferrer"
+                                                                className="onboarding-link-pill onboarding-link-pill--github"
+                                                                title="Open GitHub profile"
+                                                            >
+                                                                <Icon name="github" size={13} />
+                                                                GitHub
+                                                            </a>
+                                                        )}
+                                                    </div>
+                                                </td>
+
+                                                <td>
+                                                    <div className="text-sm" style={{ fontWeight: 500 }}>
+                                                        {formatDate(item.created_at)}
+                                                    </div>
+                                                    <div className="text-2xs text-muted">
+                                                        {item.created_at ? new Date(item.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}
+                                                    </div>
+                                                </td>
+
+                                                <td>
+                                                    {item.status === 'pending' && (
+                                                        <Badge variant="amber">Waiting for Onboard</Badge>
+                                                    )}
+                                                    {item.status === 'onboarded' && (
+                                                        <Badge variant="green">Onboarded into Roster</Badge>
+                                                    )}
+                                                    {item.status === 'rejected' && (
+                                                        <Badge variant="neutral">Rejected</Badge>
+                                                    )}
+                                                </td>
+
+                                                <td style={{ textAlign: 'right' }}>
+                                                    {item.status === 'pending' && (
+                                                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                                            <Button
+                                                                size="sm"
+                                                                variant="primary"
+                                                                icon="check"
+                                                                onClick={() => setOnboardingCandidate(item)}
+                                                            >
+                                                                Onboard Intern
+                                                            </Button>
+                                                            <IconButton
+                                                                label="Reject applicant"
+                                                                icon="userX"
+                                                                variant="ghost"
+                                                                onClick={() => setConfirmRejectCandidate(item)}
+                                                            />
+                                                            <IconButton
+                                                                label="Delete submission"
+                                                                icon="trash"
+                                                                variant="ghost"
+                                                                onClick={() => setConfirmDeleteCandidate(item)}
+                                                            />
+                                                        </div>
+                                                    )}
+                                                    {item.status === 'onboarded' && (
+                                                        <Button
+                                                            size="sm"
+                                                            variant="ghost"
+                                                            icon="users"
+                                                            onClick={() => {
+                                                                setSearchParams({ q: item.email });
+                                                            }}
+                                                        >
+                                                            Find in Directory
+                                                        </Button>
+                                                    )}
+                                                    {item.status === 'rejected' && (
+                                                        <IconButton
+                                                            label="Delete submission"
+                                                            icon="trash"
+                                                            variant="ghost"
+                                                            onClick={() => setConfirmDeleteCandidate(item)}
+                                                        />
+                                                    )}
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        )}
+                    </Card>
+                </>
+            ) : (
+                <>
+                    {/* ---------------- Summary ---------------- */}
+                    <div className="stat-grid">
+                        <StatCard
+                            label="Total"
+                            value={formatNumber(stats.total)}
+                            icon="users"
+                            tint="brand"
+                            loading={loading}
+                        />
+                        <StatCard
+                            label="Active"
+                            value={formatNumber(stats.active)}
+                            icon="userCheck"
+                            tint="green"
+                            loading={loading}
+                        />
+                        <StatCard
+                            label="Completed"
+                            value={formatNumber(stats.completed)}
+                            icon="checkCircle"
+                            tint="brand"
+                            loading={loading}
+                        />
+                        <StatCard
+                            label="Pending verification"
+                            value={formatNumber(stats.pending)}
+                            icon="clock"
+                            tint="amber"
+                            loading={loading}
+                        />
+                    </div>
+
+                    {/* ---------------- Filters ---------------- */}
+                    <div className="interns-views">
+                        <div className="segmented" role="group" aria-label="Which interns to show">
+                            {[
+                                { value: 'Active', label: 'Active', count: stats.active },
+                                { value: 'Extended', label: 'In Extension', count: stats.extended },
+                                { value: 'Completed', label: 'Completed', count: stats.completed },
+                                { value: 'Terminated', label: 'Terminated', count: stats.terminated },
+                                { value: 'All', label: 'Everyone', count: stats.total },
+                            ].map((view) => (
+                                <button
+                                    key={view.value}
+                                    type="button"
+                                    className="segmented__item"
+                                    aria-pressed={status === view.value}
+                                    onClick={() => setFilter('status', view.value)}
+                                >
+                                    {view.label}
+                                    <span className="segmented__count">{view.count}</span>
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+
+                    <div className="toolbar">
                 <Input
                     icon="search"
                     type="search"
@@ -758,16 +1197,16 @@ export default function Interns() {
                     </>
                 )}
             </Card>
+            </>
+            )}
 
-            {/* ---------------- Create / edit ---------------- */}
+            {/* ---------------- Create / edit / onboard ---------------- */}
             {showForm && (
                 <InternFormModal
                     intern={editing}
-                    onClose={closeForm}
-                    onSaved={() => {
-                        closeForm();
-                        reload();
-                    }}
+                    onboardingSubmission={onboardingCandidate}
+                    onClose={handleFormModalClose}
+                    onSaved={handleFormModalSaved}
                 />
             )}
 
@@ -793,7 +1232,7 @@ export default function Interns() {
                 />
             )}
 
-            {/* ---------------- Delete confirmation ---------------- */}
+            {/* ---------------- Delete intern confirmation ---------------- */}
             <Modal
                 open={confirmDelete !== null}
                 onClose={() => setConfirmDelete(null)}
@@ -822,6 +1261,62 @@ export default function Interns() {
                 </p>
                 <p style={{ marginTop: 'var(--space-3)', color: 'var(--text-muted)' }}>
                     This cannot be undone.
+                </p>
+            </Modal>
+
+            {/* ---------------- Reject candidate modal ---------------- */}
+            <Modal
+                open={confirmRejectCandidate !== null}
+                onClose={() => setConfirmRejectCandidate(null)}
+                title="Reject candidate application?"
+                size="sm"
+                footer={
+                    <>
+                        <Button variant="ghost" onClick={() => setConfirmRejectCandidate(null)}>
+                            Cancel
+                        </Button>
+                        <Button
+                            variant="danger"
+                            icon="xCircle"
+                            loading={rejectingCandidate}
+                            onClick={handleRejectCandidate}
+                        >
+                            Reject Candidate
+                        </Button>
+                    </>
+                }
+            >
+                <p>
+                    Reject application for <strong>{confirmRejectCandidate?.name}</strong>?
+                    They will be marked as rejected in the bin and will not be onboarded to the active interns roster.
+                </p>
+            </Modal>
+
+            {/* ---------------- Delete submission modal ---------------- */}
+            <Modal
+                open={confirmDeleteCandidate !== null}
+                onClose={() => setConfirmDeleteCandidate(null)}
+                title="Delete onboarding submission?"
+                size="sm"
+                footer={
+                    <>
+                        <Button variant="ghost" onClick={() => setConfirmDeleteCandidate(null)}>
+                            Cancel
+                        </Button>
+                        <Button
+                            variant="danger"
+                            icon="trash"
+                            loading={deletingCandidate}
+                            onClick={handleDeleteCandidateSubmission}
+                        >
+                            Delete Submission
+                        </Button>
+                    </>
+                }
+            >
+                <p>
+                    Permanently delete the submission from <strong>{confirmDeleteCandidate?.name}</strong> ({confirmDeleteCandidate?.email})?
+                    This record will be completely removed from the onboarding bin.
                 </p>
             </Modal>
         </div>

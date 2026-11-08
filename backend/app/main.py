@@ -24,6 +24,9 @@ from app.api.routes.certificate import router as certificate_router
 from app.api.routes.document import router as document_router
 from app.api.routes.lor import router as lor_router
 from app.api.routes.verification import router as verification_router
+from app.api.routes.cache import router as cache_router
+from app.api.routes.onboarding import router as onboarding_router
+from app.core.cache import CacheMiddleware, cache_manager, setup_sqlalchemy_cache_listeners
 
 
 app = FastAPI(
@@ -119,6 +122,12 @@ async def sqlalchemy_error_handler(request: Request, exc: SQLAlchemyError):
 # The browser blocks every cross-origin request without this. The API and the
 # Vite dev server run on different ports, so without CORS the frontend could
 # reach nothing — even though curl worked fine.
+# Register production CacheMiddleware inside CORS wrapper
+app.add_middleware(CacheMiddleware)
+
+# The browser blocks every cross-origin request without this. The API and the
+# Vite dev server run on different ports, so without CORS the frontend could
+# reach nothing — even though curl worked fine.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
@@ -126,7 +135,14 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["Content-Disposition"],
+    expose_headers=[
+        "Content-Disposition",
+        "X-Cache",
+        "X-Cache-Path",
+        "X-Cache-Expires",
+        "X-Version-ID",
+        "ETag",
+    ],
 )
 
 
@@ -140,6 +156,8 @@ api_v1_router.include_router(certificate_router)
 api_v1_router.include_router(lor_router)
 api_v1_router.include_router(document_router)
 api_v1_router.include_router(verification_router)
+api_v1_router.include_router(cache_router)
+api_v1_router.include_router(onboarding_router)
 
 app.include_router(api_v1_router)
 
@@ -161,7 +179,7 @@ def health():
 
 
 @app.on_event("startup")
-def ensure_db_schema():
+def on_startup():
     try:
         from sqlalchemy import text
         from app.db.session import engine
@@ -175,5 +193,17 @@ def ensure_db_schema():
             conn.commit()
     except Exception as e:
         logger.warning("Startup schema check notice: %s", e)
+
+    # Attach database-level cache event listeners
+    try:
+        setup_sqlalchemy_cache_listeners()
+    except Exception as e:
+        logger.warning("Startup cache listeners notice: %s", e)
+
+    # Purge any cached files older than 10 days on startup
+    try:
+        cache_manager.cleanup_expired()
+    except Exception as e:
+        logger.warning("Startup cache cleanup notice: %s", e)
 
 
