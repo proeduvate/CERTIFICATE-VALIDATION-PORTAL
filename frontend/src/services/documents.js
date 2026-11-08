@@ -24,11 +24,7 @@ export function updateDocument(id, payload) {
 }
 
 /**
- * Letters of recommendation, one row per intern that has one.
- *
- * Read-only and derived from the intern record: the letter is uploaded
- * through the intern's document slots, so there is nothing to create here.
+ * Letters of recommendation.
  */
-export function listLors(options) {
-    return api.get('/lors/', options);
-}
+export { listLors, getLor, createLor, uploadLorCanvas, deleteLor, getLorDownloadUrl } from './lors';
+

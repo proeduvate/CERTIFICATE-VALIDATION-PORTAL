@@ -1,0 +1,241 @@
+/* Official Letter of Recommendation (LOR) Styles */
+
+.official-lor-wrapper {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+    margin: 0 auto;
+}
+
+.official-lor-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-bottom: 1.25rem;
+    justify-content: flex-end;
+    align-items: center;
+    width: 100%;
+    max-width: 800px;
+}
+
+.official-lor-controls__left {
+    margin-right: auto;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+@media (max-width: 640px) {
+    .official-lor-controls {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0.5rem;
+    }
+
+    .official-lor-controls button {
+        width: 100%;
+        justify-content: center;
+    }
+
+    .official-lor-controls__left {
+        margin-right: 0;
+        justify-content: space-between;
+    }
+}
+
+/* LOR Canvas Card - Strict 1414 x 2000 aspect ratio with Cambria typography */
+.official-lor-card {
+    position: relative;
+    width: 100%;
+    max-width: 800px;
+    aspect-ratio: 1414 / 2000;
+    background-color: #ffffff;
+    border-radius: 8px;
+    overflow: hidden;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.12);
+    user-select: text;
+    container-type: inline-size;
+    font-family: 'Cambria', Georgia, 'Times New Roman', serif;
+    color: #111827;
+}
+
+.official-lor-wrapper--compact .official-lor-card {
+    max-width: 520px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+}
+
+.official-lor__bg {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    pointer-events: none;
+}
+
+/* Recipient (under "Letter to:") */
+.official-lor__recipient {
+    position: absolute;
+    top: 19.45%;
+    left: 10.33%;
+    width: 50%;
+    text-align: left;
+    pointer-events: auto;
+}
+
+.official-lor__recipient-name {
+    margin: 0;
+    font-style: italic;
+    font-weight: 700;
+    font-size: 2.15cqw;
+    color: #111827;
+    line-height: 1.2;
+}
+
+/* Reference Number (directly beside "Ref N.o:") */
+.official-lor__ref-number {
+    position: absolute;
+    top: 21.65%;
+    left: 19.35%;
+    text-align: left;
+    font-size: 2.10cqw;
+    font-weight: 400;
+    line-height: 1;
+    color: #111827;
+    pointer-events: auto;
+}
+
+/* Date (under "Date:") */
+.official-lor__issue-date {
+    position: absolute;
+    top: 20.85%;
+    right: 9.19%;
+    text-align: right;
+    font-style: italic;
+    font-weight: 700;
+    font-size: 2.10cqw;
+    color: #111827;
+    line-height: 1.2;
+    pointer-events: auto;
+}
+
+/* Body Content Area */
+.official-lor__body {
+    position: absolute;
+    top: 26.0%;
+    left: 10.18%;
+    width: 79.6%;
+    text-align: justify;
+    line-height: 1.48;
+    color: #111827;
+    pointer-events: auto;
+}
+
+.official-lor__salutation {
+    margin: 0 0 1.20cqw 0;
+    font-size: 2.05cqw;
+    font-weight: 400;
+    color: #111827;
+}
+
+.official-lor__p {
+    margin: 0 0 1.20cqw 0;
+    font-size: 1.95cqw;
+    text-justify: inter-word;
+    word-spacing: 0.04em;
+    color: #111827;
+}
+
+.official-lor__p strong {
+    font-weight: 700;
+    color: #000000;
+}
+
+/* Dynamic QR Code inside the bottom-left scan box */
+.official-lor__qr-slot {
+    position: absolute;
+    top: 72.35%;
+    left: 10.89%;
+    width: 12.87%;
+    aspect-ratio: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #ffffff;
+    box-sizing: border-box;
+}
+
+.official-lor__qr-img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+}
+
+.official-lor__qr-placeholder {
+    width: 100%;
+    height: 100%;
+    background: #e2e8f0;
+}
+
+/* Freeze Watermark/Badge in top right corner if frozen */
+.official-lor__frozen-tag {
+    position: absolute;
+    top: 1rem;
+    right: 1rem;
+    z-index: 10;
+    background: rgba(16, 185, 129, 0.92);
+    color: #ffffff;
+    font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    padding: 0.25rem 0.6rem;
+    border-radius: 9999px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    pointer-events: none;
+}
+
+/* Print Styles */
+@media print {
+    body * {
+        visibility: hidden;
+    }
+
+    .official-lor-wrapper,
+    .official-lor-wrapper * {
+        visibility: visible;
+    }
+
+    .official-lor-wrapper {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 100%;
+        margin: 0;
+        padding: 0;
+    }
+
+    .official-lor-controls,
+    .official-lor__frozen-tag,
+    .no-print {
+        display: none !important;
+    }
+
+    .official-lor-card {
+        max-width: 100% !important;
+        box-shadow: none !important;
+        border-radius: 0 !important;
+        page-break-after: avoid;
+        page-break-inside: avoid;
+    }
+
+    @page {
+        size: A4 portrait;
+        margin: 0;
+    }
+}

@@ -248,8 +248,10 @@ def get_intern_options(
                 "status": intern.status,
                 "is_extended": intern.is_extended,
                 "has_certificate": intern.id in cert_intern_ids,
+                "has_lor": bool(intern.lor),
             }
             for intern in rows
+
         ],
     }
 

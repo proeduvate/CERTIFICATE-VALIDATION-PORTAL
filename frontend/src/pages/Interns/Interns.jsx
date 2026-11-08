@@ -17,8 +17,10 @@ import { Pagination, SortHeader } from '../../components/ui/Navigation';
 import { useToast } from '../../components/ui/Toast';
 import InternFormModal from './InternFormModal';
 import ExtendInternModal from './ExtendInternModal';
+import LorViewerModal from '../Lors/LorViewerModal';
 import Icon from '../../components/ui/Icon';
 import { useAsync } from '../../hooks/useAsync';
+
 import useDebounce from '../../hooks/useDebounce';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -76,6 +78,7 @@ export default function Interns() {
     const [exporting, setExporting] = useState(false);
     const [changingStatus, setChangingStatus] = useState(null);
     const [extending, setExtending] = useState(null);
+    const [viewingLor, setViewingLor] = useState(null);
 
     const showForm = searchParams.get('new') === '1' || editing !== null;
 
@@ -596,6 +599,18 @@ export default function Interns() {
                                                                 Extension Period
                                                             </Badge>
                                                         )}
+                                                        {Boolean(intern.lor) && (
+                                                            <Badge
+                                                                variant="info"
+                                                                dot
+                                                                icon="scroll"
+                                                                style={{ fontSize: '0.7rem', fontWeight: 600, cursor: 'pointer' }}
+                                                                title="Letter of Recommendation Issued (Click to view)"
+                                                                onClick={() => setViewingLor(intern)}
+                                                            >
+                                                                LOR Issued
+                                                            </Badge>
+                                                        )}
                                                     </div>
                                                     {intern.status !== 'Terminated' && (
                                                         (intern.verification_status || '').toLowerCase() === 'verified' ? (
@@ -620,6 +635,14 @@ export default function Interns() {
                                                             )
                                                         }
                                                     />
+                                                    {Boolean(intern.lor) && (
+                                                        <IconButton
+                                                            icon="scroll"
+                                                            label={`View Letter of Recommendation for ${intern.name}`}
+                                                            onClick={() => setViewingLor(intern)}
+                                                        />
+                                                    )}
+
                                                     <IconButton
                                                         icon="link"
                                                         label={`Copy collection form link for ${intern.name}`}
@@ -757,6 +780,16 @@ export default function Interns() {
                         setExtending(null);
                         reload();
                     }}
+                />
+            )}
+
+            {/* ---------------- View Letter of Recommendation ---------------- */}
+            {viewingLor && (
+                <LorViewerModal
+                    internId={viewingLor.id}
+                    internName={viewingLor.name}
+                    onClose={() => setViewingLor(null)}
+                    onUpdated={reload}
                 />
             )}
 

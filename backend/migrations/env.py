@@ -12,12 +12,12 @@ import sys
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import engine_from_config, pool
+from dotenv import load_dotenv
+from sqlalchemy import create_engine, pool
 
 # Make the `app` package importable when alembic runs from backend/.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.core.config import settings  # noqa: E402
 from app.db.base import Base  # noqa: E402,F401  (imports every model)
 
 config = context.config
@@ -25,8 +25,15 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# The single source of truth for where we connect.
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
+load_dotenv()
+database_url = os.getenv("DATABASE_URL")
+if not database_url:
+    env_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")
+    load_dotenv(env_path)
+    database_url = os.getenv("DATABASE_URL")
+
+if not database_url:
+    raise RuntimeError("DATABASE_URL is not set")
 
 target_metadata = Base.metadata
 
@@ -34,7 +41,7 @@ target_metadata = Base.metadata
 def run_migrations_offline() -> None:
     """Emit SQL to stdout without connecting."""
     context.configure(
-        url=settings.DATABASE_URL,
+        url=database_url,
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -47,9 +54,8 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
-    connectable = engine_from_config(
-        config.get_section(config.config_ini_section, {}),
-        prefix="sqlalchemy.",
+    connectable = create_engine(
+        database_url,
         poolclass=pool.NullPool,
     )
 
@@ -64,7 +70,7 @@ def run_migrations_online() -> None:
             # SQLite cannot ALTER most columns; batch mode rewrites the table
             # instead. Harmless on Postgres, essential if anyone runs the
             # migrations against the old SQLite file.
-            render_as_batch=settings.DATABASE_URL.startswith("sqlite"),
+            render_as_batch=database_url.startswith("sqlite"),
         )
 
         with context.begin_transaction():
@@ -75,3 +81,4 @@ if context.is_offline_mode():
     run_migrations_offline()
 else:
     run_migrations_online()
+

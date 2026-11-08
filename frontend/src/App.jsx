@@ -20,6 +20,7 @@ import InternDetail from './pages/Interns/InternDetail';
 import Certificates from './pages/Certificates/Certificates';
 import CertificateDetail from './pages/Certificates/CertificateDetail';
 import Lors from './pages/Lors/Lors';
+import LorDetail from './pages/Lors/LorDetail';
 import Documents from './pages/Documents/Documents';
 import Attendance from './pages/Attendance/Attendance';
 import Settings from './pages/Settings/Settings';
@@ -71,6 +72,7 @@ export default function App() {
                                         element={<CertificateDetail />}
                                     />
                                     <Route path="lor" element={<Lors />} />
+                                    <Route path="lor/:id" element={<LorDetail />} />
                                     <Route path="documents" element={<Documents />} />
                                     <Route path="attendance" element={<Attendance />} />
                                     <Route path="settings" element={<Settings />} />

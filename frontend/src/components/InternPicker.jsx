@@ -126,8 +126,12 @@ export default function InternPicker({
                             {selected.has_certificate && (
                                 <Badge variant="warning">Cert Issued</Badge>
                             )}
+                            {selected.has_lor && (
+                                <Badge variant="info">LOR Issued</Badge>
+                            )}
                             <StatusBadge status={selected.status} />
                         </div>
+
 
                         <button
                             type="button"
@@ -218,8 +222,12 @@ export default function InternPicker({
                                         {intern.has_certificate && (
                                             <Badge variant="warning">Cert Issued</Badge>
                                         )}
+                                        {intern.has_lor && (
+                                            <Badge variant="info">LOR Issued</Badge>
+                                        )}
                                         <StatusBadge status={intern.status} />
                                     </div>
+
                                 </button>
                             </li>
                         ))}

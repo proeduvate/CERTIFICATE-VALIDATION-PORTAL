@@ -18,18 +18,19 @@ import useDebounce from '../../hooks/useDebounce';
 import { listLors } from '../../services/documents';
 import { formatDate, formatNumber, orEmpty } from '../../lib/format';
 import { PAGE_SIZES } from '../../config';
+import { useAuth } from '../../context/AuthContext';
+import LorFormModal from './LorFormModal';
+
+import LorViewerModal from './LorViewerModal';
 
 /**
  * Letters of recommendation.
- *
- * A read-only view, one row per intern that has a letter. There is no "create"
- * here: the letter is uploaded through the intern's own document slots
- * alongside the offer letter and terms, so the intern record owns it. Creating
- * letters here as well would give the same document two writable homes that
- * could disagree.
+ * Allows viewing, customizing, downloading, and issuing official recommendation letters.
  */
 export default function Lors() {
     const navigate = useNavigate();
+    const { user } = useAuth();
+    const isAdmin = user?.role === 'admin';
 
     const { data, error, loading, reload } = useAsync(
         (signal) => listLors({ signal }),
@@ -42,6 +43,9 @@ export default function Lors() {
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(10);
     const [previewing, setPreviewing] = useState(null);
+    const [viewingLor, setViewingLor] = useState(null);
+    const [issuingLor, setIssuingLor] = useState(false);
+
 
     const records = useMemo(() => (Array.isArray(data) ? data : []), [data]);
 
@@ -104,9 +108,15 @@ export default function Lors() {
                     <Button variant="secondary" icon="refresh" onClick={reload}>
                         Refresh
                     </Button>
-                    <Button to="/dashboard/interns" variant="primary" icon="users">
-                        Manage interns
-                    </Button>
+                    {isAdmin && (
+                        <Button
+                            variant="primary"
+                            icon="scroll"
+                            onClick={() => setIssuingLor(true)}
+                        >
+                            Issue LOR
+                        </Button>
+                    )}
                 </div>
             </header>
 
@@ -147,7 +157,7 @@ export default function Lors() {
                 <Input
                     icon="search"
                     type="search"
-                    placeholder="Search by intern name, ID, department or mentor…"
+                    placeholder="Search by intern name, ID, reference no, department…"
                     value={search}
                     onChange={(event) => {
                         setSearch(event.target.value);
@@ -166,16 +176,18 @@ export default function Lors() {
                 ) : records.length === 0 ? (
                     <EmptyState
                         icon="scroll"
-                        title="No letters uploaded yet"
-                        message="Letters appear here once one is uploaded against an intern, from Interns → Edit → Documents."
+                        title="No letters issued yet"
+                        message="Generate official recommendation letters matching ProEduvate's certified template."
                         action={
-                            <Button
-                                to="/dashboard/interns"
-                                variant="primary"
-                                icon="users"
-                            >
-                                Go to interns
-                            </Button>
+                            isAdmin ? (
+                                <Button
+                                    variant="primary"
+                                    icon="scroll"
+                                    onClick={() => setIssuingLor(true)}
+                                >
+                                    Issue First LOR
+                                </Button>
+                            ) : null
                         }
                     />
                 ) : filtered.length === 0 ? (
@@ -206,6 +218,7 @@ export default function Lors() {
                                         >
                                             Intern
                                         </SortHeader>
+                                        <th>Ref No.</th>
                                         <SortHeader
                                             column="department"
                                             sort={sort}
@@ -268,6 +281,19 @@ export default function Lors() {
                                                 </button>
                                             </td>
 
+                                            <td className="mono" style={{ fontWeight: 600, fontSize: '0.85rem' }}>
+                                                <div>{orEmpty(row.reference_number, `PRO/INT/LOR/${String(row.intern_id).padStart(3, '0')}`)}</div>
+                                                {row.is_frozen ? (
+                                                    <span style={{ display: 'inline-block', fontSize: '0.68rem', color: '#059669', background: '#ecfdf5', padding: '1px 6px', borderRadius: '4px', fontWeight: 600, marginTop: '2px' }}>
+                                                        Frozen
+                                                    </span>
+                                                ) : (
+                                                    <span style={{ display: 'inline-block', fontSize: '0.68rem', color: '#64748b', background: '#f1f5f9', padding: '1px 6px', borderRadius: '4px', fontWeight: 500, marginTop: '2px' }}>
+                                                        Dynamic
+                                                    </span>
+                                                )}
+                                            </td>
+
                                             <td>{orEmpty(row.department)}</td>
                                             <td>{orEmpty(row.mentor)}</td>
                                             <td>{formatDate(row.end_date)}</td>
@@ -280,12 +306,12 @@ export default function Lors() {
                                             <td>
                                                 <div className="table__actions">
                                                     <Button
-                                                        variant="secondary"
+                                                        variant="primary"
                                                         size="sm"
                                                         icon="eye"
-                                                        onClick={() => setPreviewing(row)}
+                                                        onClick={() => navigate(`/dashboard/lor/${row.intern_id}`)}
                                                     >
-                                                        Preview
+                                                        View LOR
                                                     </Button>
                                                     <IconButton
                                                         icon="user"
@@ -319,6 +345,27 @@ export default function Lors() {
                 )}
             </Card>
 
+            {issuingLor && (
+                <LorFormModal
+                    onClose={() => setIssuingLor(false)}
+                    onSaved={() => {
+                        setIssuingLor(false);
+                        reload();
+                    }}
+                />
+            )}
+
+            {viewingLor && (
+                <LorViewerModal
+                    internId={viewingLor.intern_id}
+                    internName={viewingLor.intern_name}
+                    onClose={() => setViewingLor(null)}
+                    onUpdated={() => {
+                        reload();
+                    }}
+                />
+            )}
+
             <DocumentViewerModal
                 open={previewing !== null}
                 onClose={() => setPreviewing(null)}
@@ -333,3 +380,4 @@ export default function Lors() {
         </div>
     );
 }
+

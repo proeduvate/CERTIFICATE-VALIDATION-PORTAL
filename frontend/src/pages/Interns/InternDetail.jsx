@@ -16,11 +16,17 @@ import {
     Progress,
     StatCard,
     StatusBadge,
+
 } from '../../components/ui/Display';
 import { Breadcrumbs, Tabs, TabPanel } from '../../components/ui/Navigation';
+
 import VerifyInternModal from './VerifyInternModal';
 import ExtendInternModal from './ExtendInternModal';
+import LorFormModal from '../Lors/LorFormModal';
+import LorViewerModal from '../Lors/LorViewerModal';
 import DocumentList from '../../components/DocumentList';
+
+
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../components/ui/Toast';
 import { useAsync } from '../../hooks/useAsync';
@@ -67,7 +73,10 @@ export default function InternDetail() {
     const [revertingExtension, setRevertingExtension] = useState(false);
     const [showDeleteSubModal, setShowDeleteSubModal] = useState(false);
     const [deletingSub, setDeletingSub] = useState(false);
+    const [showLorViewerModal, setShowLorViewerModal] = useState(false);
+    const [showLorFormModal, setShowLorFormModal] = useState(false);
     const toast = useToast();
+
 
     const { data, error, loading, reload } = useAsync(
         (signal) => getIntern(id, { signal }),
@@ -190,7 +199,21 @@ export default function InternDetail() {
                                 <span className="mono">{orEmpty(identity.intern_id)}</span>
                             </Badge>
 
+                            {Boolean(docs.lor) && (
+                                <Badge
+                                    variant="info"
+                                    dot
+                                    icon="scroll"
+                                    style={{ fontSize: '0.75rem', fontWeight: 600, cursor: 'pointer' }}
+                                    title="Letter of Recommendation Issued (Click to view)"
+                                    onClick={() => setShowLorViewerModal(true)}
+                                >
+                                    LOR Issued
+                                </Badge>
+                            )}
+
                             {identity.email && (
+
                                 <a
                                     className="intern-hero__contact"
                                     href={`mailto:${identity.email}`}
@@ -312,7 +335,27 @@ export default function InternDetail() {
                         </>
                     )}
 
+                    {Boolean(docs.lor) ? (
+                        <Button
+                            variant="secondary"
+                            icon="scroll"
+                            onClick={() => setShowLorViewerModal(true)}
+                        >
+                            View LOR
+                        </Button>
+                    ) : isAdmin ? (
+                        <Button
+                            variant="secondary"
+                            icon="scroll"
+                            disabled={internship.status === 'Terminated'}
+                            onClick={() => setShowLorFormModal(true)}
+                        >
+                            Issue LOR
+                        </Button>
+                    ) : null}
+
                     {isAdmin && (
+
                         <Button
                             variant={isVerified ? 'secondary' : 'primary'}
                             icon="shieldCheck"
@@ -836,9 +879,43 @@ export default function InternDetail() {
 
                     {tab === 'documents' && (
                         <TabPanel id="documents">
+                            {Boolean(docs.lor) && (
+                                <div
+                                    style={{
+                                        marginBottom: '1rem',
+                                        padding: '1rem 1.25rem',
+                                        background: 'linear-gradient(135deg, rgba(14, 165, 233, 0.08), rgba(2, 132, 199, 0.04))',
+                                        border: '1px solid rgba(14, 165, 233, 0.3)',
+                                        borderRadius: 'var(--radius-lg, 0.75rem)',
+                                        display: 'flex',
+                                        justifyContent: 'space-between',
+                                        alignItems: 'center',
+                                        flexWrap: 'wrap',
+                                        gap: '0.75rem',
+                                    }}
+                                >
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                                        <Badge variant="info" dot icon="scroll" style={{ fontWeight: 700 }}>
+                                            Official LOR Generated
+                                        </Badge>
+                                        <span style={{ fontSize: '0.88rem', color: 'var(--text-primary)' }}>
+                                            Certified Recommendation Letter is available for download and print.
+                                        </span>
+                                    </div>
+                                    <Button
+                                        size="sm"
+                                        variant="primary"
+                                        icon="eye"
+                                        onClick={() => setShowLorViewerModal(true)}
+                                    >
+                                        View Official LOR
+                                    </Button>
+                                </div>
+                            )}
                             <InternDocuments docs={docs} />
                         </TabPanel>
                     )}
+
 
                     {tab === 'verification' && (
                         <TabPanel id="verification">
@@ -978,9 +1055,30 @@ export default function InternDetail() {
                     }
                 />
             )}
+
+            {showLorViewerModal && (
+                <LorViewerModal
+                    internId={Number(id)}
+                    internName={identity.name}
+                    onClose={() => setShowLorViewerModal(false)}
+                    onUpdated={reload}
+                />
+            )}
+
+            {showLorFormModal && (
+                <LorFormModal
+                    initialInternId={id}
+                    onClose={() => setShowLorFormModal(false)}
+                    onSaved={() => {
+                        setShowLorFormModal(false);
+                        reload();
+                    }}
+                />
+            )}
         </div>
     );
 }
+
 
 /* ========================================================================== */
 
