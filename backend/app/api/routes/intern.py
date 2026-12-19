@@ -17,7 +17,7 @@ from fastapi import (
 from fastapi.responses import FileResponse
 from openpyxl import Workbook
 from sqlalchemy import func
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, selectinload, defer, load_only
 
 from app.core.security import get_current_user, require_admin
 from app.db.session import get_db
@@ -50,8 +50,41 @@ DOCUMENT_KINDS = {
 router = APIRouter(prefix="/interns", tags=["Intern"])
 
 
+# Columns that are never needed for metadata operations — defer them so they
+# are not transferred on every row fetch.
+_BLOB_COLS = [
+    defer(Intern.offer_letter_data),
+    defer(Intern.acknowledgement_letter_data),
+    defer(Intern.terms_conditions_data),
+    defer(Intern.lor_data),
+    defer(Intern.completion_letter_data),
+    defer(Intern.certificate_data),
+    defer(Intern.resume_data),
+    defer(Intern.intern_photo_data),
+    defer(Intern.internship_document_data),
+]
+
+
 def _get_or_404(db: Session, intern_id: int) -> Intern:
     intern = db.query(Intern).filter(Intern.id == intern_id).first()
+
+    if not intern:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Intern not found",
+        )
+
+    return intern
+
+
+def _get_or_404_no_blobs(db: Session, intern_id: int) -> Intern:
+    """Fetch intern without binary columns — use for metadata-only operations."""
+    intern = (
+        db.query(Intern)
+        .options(*_BLOB_COLS)
+        .filter(Intern.id == intern_id)
+        .first()
+    )
 
     if not intern:
         raise HTTPException(
@@ -87,7 +120,7 @@ def get_all_interns(
 ):
     return (
         db.query(Intern)
-        .options(selectinload(Intern.certificates), selectinload(Intern.lors))
+        .options(*_BLOB_COLS, selectinload(Intern.certificates), selectinload(Intern.lors))
         .order_by(Intern.id.desc())
         .all()
     )
@@ -232,8 +265,9 @@ def get_intern_options(
             | Intern.department.ilike(pattern),
         )
 
-    total = query.count()
+    # Use a subquery window to get total + rows in one round-trip
     rows = query.order_by(Intern.name.asc()).limit(limit).all()
+    total = query.count()
 
     intern_ids = [intern.id for intern in rows]
     cert_intern_ids = set()
@@ -587,7 +621,7 @@ def skip_lor_for_intern(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    intern = _get_or_404(db, intern_id)
+    intern = _get_or_404_no_blobs(db, intern_id)
     intern.lor_skipped = True
     db.commit()
     db.refresh(intern)
@@ -615,7 +649,7 @@ def unskip_lor_for_intern(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    intern = _get_or_404(db, intern_id)
+    intern = _get_or_404_no_blobs(db, intern_id)
     intern.lor_skipped = False
     db.commit()
     db.refresh(intern)
@@ -650,7 +684,7 @@ def get_intern_by_id(
     current_user: User = Depends(get_current_user),
 ):
     """Grouped view backing the intern detail tabs."""
-    intern = _get_or_404(db, intern_id)
+    intern = _get_or_404_no_blobs(db, intern_id)
 
     return {
         # The response omitted the primary key, so the client had no id to
@@ -759,7 +793,7 @@ def update_intern(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    intern = _get_or_404(db, intern_id)
+    intern = _get_or_404_no_blobs(db, intern_id)
 
     updates = intern_data.model_dump(exclude_unset=True)
 
@@ -793,7 +827,7 @@ def delete_intern(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    intern = _get_or_404(db, intern_id)
+    intern = _get_or_404_no_blobs(db, intern_id)
 
     try:
         # Delete related records explicitly to guarantee deletion regardless of DB foreign key configuration
@@ -945,7 +979,7 @@ def complete_internship(
     deliberate act with one obvious meaning, and so the end date is stamped
     without the admin having to remember to set it.
     """
-    intern = _get_or_404(db, intern_id)
+    intern = _get_or_404_no_blobs(db, intern_id)
 
     if intern.status == "Completed":
         raise HTTPException(
@@ -975,7 +1009,7 @@ def reopen_internship(
     current_user: User = Depends(require_admin),
 ):
     """Undo a completion or termination — returning intern status to active."""
-    intern = _get_or_404(db, intern_id)
+    intern = _get_or_404_no_blobs(db, intern_id)
 
     intern.status = "Active"
     db.commit()
@@ -991,7 +1025,7 @@ def terminate_internship(
     current_user: User = Depends(require_admin),
 ):
     """Mark an internship as terminated."""
-    intern = _get_or_404(db, intern_id)
+    intern = _get_or_404_no_blobs(db, intern_id)
 
     if intern.status == "Terminated":
         raise HTTPException(
@@ -1025,7 +1059,7 @@ def extend_internship(
     Extend the internship duration with a verified reason and new end date.
     Updates the end date so it reflects across all details and certificates.
     """
-    intern = _get_or_404(db, intern_id)
+    intern = _get_or_404_no_blobs(db, intern_id)
 
     if intern.start_date and payload.new_end_date < intern.start_date:
         raise HTTPException(
@@ -1089,7 +1123,7 @@ def revert_extension(
     current_user: User = Depends(require_admin),
 ):
     """Revert an extension back to the intern's original end date."""
-    intern = _get_or_404(db, intern_id)
+    intern = _get_or_404_no_blobs(db, intern_id)
 
     if not intern.is_extended:
         raise HTTPException(

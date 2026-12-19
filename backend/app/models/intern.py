@@ -1,10 +1,18 @@
-from sqlalchemy import Column, Integer, String, Date, Float, LargeBinary, Boolean
+from sqlalchemy import Column, Integer, String, Date, Float, LargeBinary, Boolean, Index
 from sqlalchemy.orm import relationship
 from app.db.base_class import Base
 
 
 class Intern(Base):
     __tablename__ = "interns"
+
+    __table_args__ = (
+        Index("ix_interns_status", "status"),
+        Index("ix_interns_verification_status", "verification_status"),
+        Index("ix_interns_submission_status", "submission_status"),
+        Index("ix_interns_department", "department"),
+        Index("ix_interns_mentor", "mentor"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
 
