@@ -8,7 +8,8 @@ from reportlab.lib.utils import ImageReader
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
 from fastapi.responses import FileResponse
-from sqlalchemy.orm import Session
+from sqlalchemy import update
+from sqlalchemy.orm import Session, joinedload, load_only
 
 from app.core.config import settings
 from app.core.security import get_current_user, require_admin
@@ -30,26 +31,44 @@ from app.utils.uploads import delete_upload, save_upload
 
 router = APIRouter(prefix="/certificates", tags=["Certificates"])
 
-def _get_or_404(db: Session, certificate_id: int) -> Certificate:
-    certificate = (
-        db.query(Certificate).filter(Certificate.id == certificate_id).first()
-    )
+# Columns needed for metadata operations — no blobs
+_CERT_META = [
+    Certificate.id, Certificate.intern_id, Certificate.certificate_number,
+    Certificate.certificate_type, Certificate.issue_date, Certificate.file_path,
+    Certificate.file_mime_type, Certificate.file_name, Certificate.qr_code,
+    Certificate.is_frozen,
+]
 
+
+def _get_or_404(db: Session, certificate_id: int) -> Certificate:
+    """Fetch certificate without blob columns — for metadata operations."""
+    certificate = (
+        db.query(Certificate)
+        .options(load_only(*_CERT_META))
+        .filter(Certificate.id == certificate_id)
+        .first()
+    )
     if not certificate:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Certificate not found",
         )
+    return certificate
 
+
+def _get_or_404_with_blobs(db: Session, certificate_id: int) -> Certificate:
+    """Full fetch including binary columns — only for download/serve endpoints."""
+    certificate = db.query(Certificate).filter(Certificate.id == certificate_id).first()
+    if not certificate:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Certificate not found",
+        )
     return certificate
 
 
 # ---------------------------------------------------------------------------
 # Public verification
-#
-# This is the portal's entire purpose, yet lookup used to sit behind
-# `get_current_user`, so an anonymous visitor pasting a reference got a 401.
-# Declared before /{certificate_id} so "verify" is never parsed as an id.
 # ---------------------------------------------------------------------------
 
 
@@ -59,8 +78,18 @@ def _get_or_404(db: Session, certificate_id: int) -> Certificate:
     summary="Verify a certificate by its printed reference (no auth)",
 )
 def verify_certificate(certificate_number: str, db: Session = Depends(get_db)):
+    # joinedload intern in the same query — avoids a second SELECT via lazy load
     certificate = (
         db.query(Certificate)
+        .options(
+            load_only(*_CERT_META),
+            joinedload(Certificate.intern).load_only(
+                Intern.name, Intern.internship_role, Intern.organization,
+                Intern.department, Intern.college, Intern.start_date, Intern.end_date,
+                Intern.duration, Intern.is_extended, Intern.original_end_date,
+                Intern.verification_status,
+            ),
+        )
         .filter(Certificate.certificate_number == certificate_number.strip())
         .first()
     )
@@ -72,11 +101,6 @@ def verify_certificate(certificate_number: str, db: Session = Depends(get_db)):
         )
 
     intern = certificate.intern
-
-    # The same rule as /verify/{intern_id}: nothing is published until an
-    # administrator has signed the record off. Without this, an unverified
-    # intern's details were still reachable through the certificate number,
-    # which is a second door onto the data the other route now withholds.
     verified = (
         intern is not None
         and (intern.verification_status or "").lower() == "verified"
@@ -117,35 +141,37 @@ def get_certificates(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    certificates = db.query(Certificate).order_by(Certificate.id.desc()).all()
-
-    # Join through the relationship so the table can show who each certificate
-    # belongs to rather than a bare intern_id.
-    return [
-        CertificateListItem(
-            id=certificate.id,
-            intern_id=certificate.intern_id,
-            certificate_number=certificate.certificate_number,
-            certificate_type=getattr(certificate, "certificate_type", "completion") or "completion",
-            issue_date=certificate.issue_date,
-            file_path=certificate.file_path,
-            qr_code=certificate.qr_code,
-            is_frozen=certificate.is_frozen,
-            intern_name=certificate.intern.name if certificate.intern else None,
-            intern_code=(
-                certificate.intern.intern_id if certificate.intern else None
-            ),
-            verification_status=(
-                certificate.intern.verification_status if certificate.intern else None
-            ),
-            internship_status=(
-                certificate.intern.status if certificate.intern else None
-            ),
-            is_extended=(
-                certificate.intern.is_extended if certificate.intern else False
+    # joinedload avoids N+1: one JOIN query instead of one SELECT per certificate
+    certificates = (
+        db.query(Certificate)
+        .options(
+            load_only(*_CERT_META),
+            joinedload(Certificate.intern).load_only(
+                Intern.name, Intern.intern_id, Intern.verification_status,
+                Intern.status, Intern.is_extended,
             ),
         )
-        for certificate in certificates
+        .order_by(Certificate.id.desc())
+        .all()
+    )
+
+    return [
+        CertificateListItem(
+            id=c.id,
+            intern_id=c.intern_id,
+            certificate_number=c.certificate_number,
+            certificate_type=getattr(c, "certificate_type", "completion") or "completion",
+            issue_date=c.issue_date,
+            file_path=c.file_path,
+            qr_code=c.qr_code,
+            is_frozen=c.is_frozen,
+            intern_name=c.intern.name if c.intern else None,
+            intern_code=c.intern.intern_id if c.intern else None,
+            verification_status=c.intern.verification_status if c.intern else None,
+            internship_status=c.intern.status if c.intern else None,
+            is_extended=c.intern.is_extended if c.intern else False,
+        )
+        for c in certificates
     ]
 
 
@@ -195,10 +221,12 @@ def create_certificate(
 
     db.add(new_certificate)
 
-    # Also update the intern model's certificate column
-    intern = db.query(Intern).filter(Intern.id == new_certificate.intern_id).first()
-    if intern:
-        intern.certificate = new_certificate.certificate_number
+    # Bulk UPDATE instead of fetching the full intern row
+    db.execute(
+        update(Intern)
+        .where(Intern.id == new_certificate.intern_id)
+        .values(certificate=new_certificate.certificate_number)
+    )
 
     db.commit()
     db.refresh(new_certificate)
@@ -260,7 +288,6 @@ def update_certificate(
 ):
     certificate = _get_or_404(db, certificate_id)
 
-    # exclude_unset so omitting a field leaves it alone instead of nulling it.
     for key, value in certificate_data.model_dump(exclude_unset=True).items():
         setattr(certificate, key, value)
 
@@ -278,9 +305,13 @@ def delete_certificate(
 ):
     certificate = _get_or_404(db, certificate_id)
     intern_id = certificate.intern_id
-    intern = db.query(Intern).filter(Intern.id == intern_id).first() if intern_id else None
-    if intern and intern.certificate == certificate.certificate_number:
-        intern.certificate = None
+
+    # Bulk UPDATE instead of fetching the full intern row
+    db.execute(
+        update(Intern)
+        .where(Intern.id == intern_id, Intern.certificate == certificate.certificate_number)
+        .values(certificate=None)
+    )
 
     db.delete(certificate)
     db.commit()
@@ -342,7 +373,7 @@ def _serve_certificate_pdf(certificate: Certificate, db: Session) -> Response:
             headers={"Content-Disposition": f'inline; filename="{filename}"'},
         )
 
-    # Custom file scan attached
+    # Custom file attached
     if certificate.file_data and certificate.file_path and not certificate.file_path.endswith('/download'):
         filename = certificate.file_name or f"{certificate.certificate_number}.pdf"
         mime_type = certificate.file_mime_type or "application/pdf"
@@ -353,8 +384,7 @@ def _serve_certificate_pdf(certificate: Certificate, db: Session) -> Response:
         )
 
     intern = certificate.intern
-    
-    # Format dates
+
     s_date = intern.start_date.strftime("%B %d, %Y") if intern and intern.start_date else None
     e_date = intern.end_date.strftime("%B %d, %Y") if intern and intern.end_date else None
     i_date = (
@@ -432,6 +462,7 @@ def upload_certificate_canvas_by_number(
 ):
     certificate = (
         db.query(Certificate)
+        .options(load_only(*_CERT_META))
         .filter(Certificate.certificate_number == certificate_number.strip())
         .first()
     )
@@ -454,7 +485,6 @@ def upload_certificate_canvas_by_number(
             detail=f"Invalid base64 image data: {e}",
         )
 
-    # Convert captured PNG image bytes to 1-page A4 landscape PDF
     img_buf = io.BytesIO(png_bytes)
     pdf_buf = io.BytesIO()
     pdf_canvas = canvas.Canvas(pdf_buf, pagesize=landscape(A4))
@@ -481,7 +511,8 @@ def download_certificate(
     certificate_id: int,
     db: Session = Depends(get_db),
 ):
-    certificate = _get_or_404(db, certificate_id)
+    # Full fetch needed — _serve_certificate_pdf reads file_data/image_data blobs
+    certificate = _get_or_404_with_blobs(db, certificate_id)
     return _serve_certificate_pdf(certificate, db)
 
 
@@ -510,7 +541,7 @@ def get_certificate_image_by_id(
     certificate_id: int,
     db: Session = Depends(get_db),
 ):
-    certificate = _get_or_404(db, certificate_id)
+    certificate = _get_or_404_with_blobs(db, certificate_id)
     return _serve_certificate_image(certificate, db)
 
 
@@ -543,6 +574,7 @@ def freeze_certificate(
 ):
     certificate = (
         db.query(Certificate)
+        .options(load_only(*_CERT_META))
         .filter(Certificate.certificate_number == certificate_number.strip())
         .first()
     )
@@ -607,21 +639,25 @@ def unfreeze_certificate(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    certificate = (
-        db.query(Certificate)
+    # Fetch only intern_id — needed for cache invalidation after the UPDATE
+    row = (
+        db.query(Certificate.id, Certificate.intern_id)
         .filter(Certificate.certificate_number == certificate_number.strip())
         .first()
     )
 
-    if not certificate:
+    if not row:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Certificate not found",
         )
 
-    certificate.is_frozen = False
-    certificate.image_data = None
-    certificate.file_data = None
+    # Bulk UPDATE — never reads blob columns back into Python
+    db.execute(
+        update(Certificate)
+        .where(Certificate.certificate_number == certificate_number.strip())
+        .values(is_frozen=False, image_data=None, file_data=None)
+    )
     db.commit()
 
     try:
@@ -633,11 +669,10 @@ def unfreeze_certificate(
         cache_manager._purge_files("certificates", prefix="list_")
         cache_manager._purge_files("dashboard")
         cache_manager._purge_files("verification")
-        if certificate.intern_id:
-            version_manager.bump_entity("intern", certificate.intern_id)
-            cache_manager._purge_files("interns", contains=f"_{certificate.intern_id}.")
+        if row.intern_id:
+            version_manager.bump_entity("intern", row.intern_id)
+            cache_manager._purge_files("interns", contains=f"_{row.intern_id}.")
     except Exception:
         pass
 
     return {"message": "Certificate unfrozen successfully!", "is_frozen": False}
-

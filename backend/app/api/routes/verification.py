@@ -1,8 +1,8 @@
 import urllib.parse
 from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import or_
-from sqlalchemy.orm import Session
+from sqlalchemy import or_, update
+from sqlalchemy.orm import Session, load_only, joinedload
 
 from app.core.config import settings
 from app.core.security import require_admin
@@ -56,10 +56,25 @@ def verify_by_intern_id(intern_id: str, db: Session = Depends(get_db)):
     unquoted = urllib.parse.unquote(raw_ref).strip()
     normalized = unquoted.replace("%2F", "/").replace("%2f", "/")
 
-    # Multi-strategy lookup:
+    # Defer all blob columns — verification only needs scalar fields
+    _intern_meta = [
+        load_only(
+            Intern.id, Intern.intern_id, Intern.name, Intern.department,
+            Intern.college, Intern.year, Intern.location, Intern.internship_role,
+            Intern.domain, Intern.mode, Intern.organization, Intern.mentor,
+            Intern.start_date, Intern.end_date, Intern.duration, Intern.status,
+            Intern.is_extended, Intern.original_end_date, Intern.extension_reason,
+            Intern.extension_duration, Intern.verification_status, Intern.verified_by,
+            Intern.verification_date, Intern.certificate, Intern.lor,
+            Intern.offer_letter, Intern.acknowledgement_letter,
+            Intern.terms_conditions,
+        )
+    ]
+
     # 1. Search Intern table by intern_id (raw, unquoted, normalized)
     intern = (
         db.query(Intern)
+        .options(*_intern_meta)
         .filter(
             or_(
                 Intern.intern_id.ilike(raw_ref),
@@ -70,10 +85,11 @@ def verify_by_intern_id(intern_id: str, db: Session = Depends(get_db)):
         .first()
     )
 
-    # 2. Search Certificate table by certificate_number (raw, unquoted, normalized)
+    # 2. Search Certificate table by certificate_number — join intern in same query
     if not intern:
         cert = (
             db.query(Certificate)
+            .options(joinedload(Certificate.intern).options(*_intern_meta))
             .filter(
                 or_(
                     Certificate.certificate_number.ilike(raw_ref),
@@ -89,7 +105,12 @@ def verify_by_intern_id(intern_id: str, db: Session = Depends(get_db)):
     # 3. Search Intern by numeric ID if reference is digits
     if not intern and (raw_ref.isdigit() or unquoted.isdigit()):
         num_id = int(raw_ref) if raw_ref.isdigit() else int(unquoted)
-        intern = db.query(Intern).filter(Intern.id == num_id).first()
+        intern = (
+            db.query(Intern)
+            .options(*_intern_meta)
+            .filter(Intern.id == num_id)
+            .first()
+        )
 
     if not intern:
         raise HTTPException(
@@ -195,7 +216,17 @@ def verify_intern(
     """
     Mark a record verified.
     """
-    intern = db.query(Intern).filter(Intern.id == intern_id).first()
+    intern = (
+        db.query(Intern)
+        .options(load_only(
+            Intern.id, Intern.intern_id, Intern.email, Intern.certificate,
+            Intern.verification_status, Intern.submission_status,
+            Intern.intern_photo, Intern.internship_document,
+            Intern.intern_photo_data, Intern.internship_document_data,
+        ))
+        .filter(Intern.id == intern_id)
+        .first()
+    )
 
     if not intern:
         raise HTTPException(
@@ -245,15 +276,17 @@ def verify_intern(
                 detail=f"Cannot verify record without freezing the issued Letter of Recommendation ({lor_refs}). Please freeze the LOR first.",
             )
 
-    intern.verification_status = payload.verification_status
-    intern.verified_by = payload.verified_by.strip()
-    intern.verification_date = payload.verification_date or date.today()
-
+    verification_date = payload.verification_date or date.today()
+    values: dict = {
+        "verification_status": payload.verification_status,
+        "verified_by": payload.verified_by.strip(),
+        "verification_date": verification_date,
+    }
     if payload.remarks is not None:
-        intern.remarks = payload.remarks
+        values["remarks"] = payload.remarks
 
+    db.execute(update(Intern).where(Intern.id == intern_id).values(**values))
     db.commit()
-    db.refresh(intern)
 
     try:
         from app.core.cache import version_manager, cache_manager
@@ -269,9 +302,9 @@ def verify_intern(
         pass
 
     return {
-        "message": f"Record marked {intern.verification_status.lower()}",
-        "verification_status": intern.verification_status,
-        "verified_by": intern.verified_by,
-        "verification_date": intern.verification_date,
+        "message": f"Record marked {payload.verification_status.lower()}",
+        "verification_status": payload.verification_status,
+        "verified_by": payload.verified_by.strip(),
+        "verification_date": verification_date,
     }
 

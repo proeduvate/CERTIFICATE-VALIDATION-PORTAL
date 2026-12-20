@@ -6,7 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
-from sqlalchemy.orm import Session
+from sqlalchemy import update
+from sqlalchemy.orm import Session, load_only
 
 from app.core.security import get_current_user, require_admin
 from app.db.session import get_db
@@ -52,7 +53,13 @@ def list_lors(
     """
     Letters of recommendation, one row per intern that has an issued letter.
     """
-    query = db.query(Intern).filter(
+    # Defer all blob columns — list view only needs scalar fields
+    query = db.query(Intern).options(load_only(
+        Intern.id, Intern.name, Intern.intern_id, Intern.department, Intern.college,
+        Intern.internship_role, Intern.domain, Intern.mentor, Intern.start_date,
+        Intern.end_date, Intern.status, Intern.verification_status, Intern.lor,
+        Intern.is_extended, Intern.verification_date,
+    )).filter(
         Intern.lor.isnot(None),
         Intern.lor != "",
     )
@@ -72,7 +79,15 @@ def list_lors(
     intern_ids = [intern.id for intern in interns]
     lor_map = {}
     if intern_ids:
-        lor_rows = db.query(LOR).filter(LOR.intern_id.in_(intern_ids)).all()
+        lor_rows = (
+            db.query(LOR)
+            .options(load_only(
+                LOR.id, LOR.intern_id, LOR.issue_date, LOR.reference_number,
+                LOR.recipient_name, LOR.is_frozen,
+            ))
+            .filter(LOR.intern_id.in_(intern_ids))
+            .all()
+        )
         for lr in lor_rows:
             lor_map[lr.intern_id] = lr
 
@@ -132,7 +147,18 @@ def issue_lor(
     """
     Issue an official Letter of Recommendation for an intern.
     """
-    intern = db.query(Intern).filter(Intern.id == payload.intern_id).first()
+    intern = (
+        db.query(Intern)
+        .options(load_only(
+            Intern.id, Intern.name, Intern.intern_id, Intern.department, Intern.college,
+            Intern.internship_role, Intern.domain, Intern.mentor, Intern.start_date,
+            Intern.end_date, Intern.duration, Intern.mode, Intern.status,
+            Intern.verification_status, Intern.is_extended, Intern.original_end_date,
+            Intern.lor, Intern.lor_mime, Intern.verification_date,
+        ))
+        .filter(Intern.id == payload.intern_id)
+        .first()
+    )
     if not intern:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -216,7 +242,6 @@ def issue_lor(
             lor_record.file_name = f"{ref_number}.pdf"
 
     db.commit()
-    db.refresh(intern)
     db.refresh(lor_record)
 
     try:
@@ -271,17 +296,35 @@ def get_lor_detail(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """
-    Fetch an intern's LOR record details.
-    """
-    intern = db.query(Intern).filter(Intern.id == intern_id).first()
+    intern = (
+        db.query(Intern)
+        .options(load_only(
+            Intern.id, Intern.name, Intern.intern_id, Intern.department, Intern.college,
+            Intern.internship_role, Intern.domain, Intern.mentor, Intern.start_date,
+            Intern.end_date, Intern.duration, Intern.mode, Intern.status,
+            Intern.verification_status, Intern.is_extended, Intern.original_end_date,
+            Intern.lor, Intern.verification_date,
+        ))
+        .filter(Intern.id == intern_id)
+        .first()
+    )
     if not intern:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Intern record not found",
         )
 
-    lor_rec = db.query(LOR).filter(LOR.intern_id == intern.id).first()
+    lor_rec = (
+        db.query(LOR)
+        .options(load_only(
+            LOR.id, LOR.intern_id, LOR.issue_date, LOR.reference_number,
+            LOR.recipient_name, LOR.salutation, LOR.paragraph1, LOR.paragraph2,
+            LOR.paragraph3, LOR.paragraph4, LOR.file_path, LOR.is_frozen,
+            LOR.file_mime_type, LOR.file_name,
+        ))
+        .filter(LOR.intern_id == intern.id)
+        .first()
+    )
     issue_d = (
         lor_rec.issue_date
         if lor_rec and lor_rec.issue_date
@@ -337,10 +380,18 @@ def update_lor_content(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    """
-    Update LOR custom text (paragraphs, recipient, ref, issue date) without freezing.
-    """
-    intern = db.query(Intern).filter(Intern.id == intern_id).first()
+    intern = (
+        db.query(Intern)
+        .options(load_only(
+            Intern.id, Intern.name, Intern.intern_id, Intern.department, Intern.college,
+            Intern.internship_role, Intern.domain, Intern.mentor, Intern.start_date,
+            Intern.end_date, Intern.duration, Intern.mode, Intern.status,
+            Intern.verification_status, Intern.is_extended, Intern.original_end_date,
+            Intern.lor,
+        ))
+        .filter(Intern.id == intern_id)
+        .first()
+    )
     if not intern:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -387,7 +438,6 @@ def update_lor_content(
         intern.lor = f"/api/v1/lors/{intern.id}/download"
 
     db.commit()
-    db.refresh(intern)
     db.refresh(lor_rec)
 
     return LorDetailResponse(
@@ -416,7 +466,7 @@ def update_lor_content(
         paragraph3=lor_rec.paragraph3,
         paragraph4=lor_rec.paragraph4,
         file_path=intern.lor,
-        has_pdf=bool(lor_rec.file_data or intern.lor_data),
+        has_pdf=bool(lor_rec.file_data),
         is_frozen=bool(lor_rec.is_frozen),
     )
 
@@ -428,11 +478,12 @@ def freeze_lor(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    """
-    Freeze the LOR by rendering and capturing the template as high-res PNG and A4 PDF,
-    locking it from further automated modifications.
-    """
-    intern = db.query(Intern).filter(Intern.id == intern_id).first()
+    intern = (
+        db.query(Intern)
+        .options(load_only(Intern.id, Intern.name, Intern.lor))
+        .filter(Intern.id == intern_id)
+        .first()
+    )
     if not intern:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -540,22 +591,19 @@ def unfreeze_lor(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    """
-    Unfreeze the LOR to allow dynamic re-renders and edits.
-    """
-    intern = db.query(Intern).filter(Intern.id == intern_id).first()
-    if not intern:
+    exists = db.query(Intern.id).filter(Intern.id == intern_id).scalar()
+    if not exists:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Intern record not found",
         )
 
-    lor_rec = db.query(LOR).filter(LOR.intern_id == intern.id).first()
-    if lor_rec:
-        lor_rec.is_frozen = False
-        lor_rec.image_data = None
-        lor_rec.file_data = None
-
+    # Bulk UPDATE — never reads blob columns back into Python
+    db.execute(
+        update(LOR)
+        .where(LOR.intern_id == intern_id)
+        .values(is_frozen=False, image_data=None, file_data=None)
+    )
     db.commit()
 
     try:
@@ -583,10 +631,12 @@ def upload_lor_canvas(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    """
-    Upload captured rendered HTML canvas and store as A4 portrait PDF in DB.
-    """
-    intern = db.query(Intern).filter(Intern.id == intern_id).first()
+    intern = (
+        db.query(Intern)
+        .options(load_only(Intern.id, Intern.name, Intern.lor))
+        .filter(Intern.id == intern_id)
+        .first()
+    )
     if not intern:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -670,10 +720,13 @@ def download_lor(
     intern_id: int,
     db: Session = Depends(get_db),
 ):
-    """
-    Download the generated LOR PDF.
-    """
-    intern = db.query(Intern).filter(Intern.id == intern_id).first()
+    # Only fetch lor, lor_data, lor_mime — the fields needed to serve the file
+    intern = (
+        db.query(Intern)
+        .options(load_only(Intern.id, Intern.lor, Intern.lor_data, Intern.lor_mime))
+        .filter(Intern.id == intern_id)
+        .first()
+    )
     if not intern or not intern.lor:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -739,27 +792,20 @@ def delete_lor(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    """
-    Revoke/Delete an intern's issued Letter of Recommendation.
-    """
-    intern = db.query(Intern).filter(Intern.id == intern_id).first()
-    if not intern:
+    exists = db.query(Intern.id).filter(Intern.id == intern_id).scalar()
+    if not exists:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Intern record not found",
         )
 
-    intern.lor = None
-    intern.lor_data = None
-    intern.lor_mime = None
-
-    try:
-        lor_rows = db.query(LOR).filter(LOR.intern_id == intern.id).all()
-        for lr in lor_rows:
-            db.delete(lr)
-    except Exception:
-        pass
-
+    # Bulk UPDATE + bulk DELETE — no full row reads
+    db.execute(
+        update(Intern)
+        .where(Intern.id == intern_id)
+        .values(lor=None, lor_data=None, lor_mime=None)
+    )
+    db.query(LOR).filter(LOR.intern_id == intern_id).delete(synchronize_session=False)
     db.commit()
 
     return {"message": "Letter of recommendation deleted successfully"}

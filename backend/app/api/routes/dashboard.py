@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends
-from sqlalchemy import case, func
+from sqlalchemy import case, func, literal_column, text
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.security import require_admin
@@ -38,35 +38,29 @@ def dashboard_summary(
     certs_issued = db.query(func.count(Certificate.id)).scalar()
 
     # Monthly intern count grouped in DB
+    _month_expr = func.to_char(Intern.start_date, "YYYY-MM")
     monthly_rows = (
-        db.query(
-            func.to_char(Intern.start_date, "YYYY-MM").label("month"),
-            func.count().label("count"),
-        )
+        db.query(_month_expr.label("month"), func.count().label("count"))
         .filter(Intern.start_date.isnot(None))
-        .group_by(func.to_char(Intern.start_date, "YYYY-MM"))
-        .order_by(func.to_char(Intern.start_date, "YYYY-MM"))
+        .group_by(_month_expr)
+        .order_by(_month_expr)
         .all()
     )
 
     # Mode distribution grouped in DB
+    _mode_expr = func.lower(func.trim(Intern.mode))
     mode_rows = (
-        db.query(
-            func.lower(func.trim(Intern.mode)).label("mode"),
-            func.count().label("count"),
-        )
-        .group_by(func.lower(func.trim(Intern.mode)))
+        db.query(_mode_expr.label("mode"), func.count().label("count"))
+        .group_by(_mode_expr)
         .all()
     )
 
     # Department distribution grouped in DB
+    _dept_expr = func.trim(Intern.department)
     dept_rows = (
-        db.query(
-            func.trim(Intern.department).label("department"),
-            func.count().label("count"),
-        )
-        .filter(Intern.department.isnot(None), func.trim(Intern.department) != "")
-        .group_by(func.trim(Intern.department))
+        db.query(_dept_expr.label("department"), func.count().label("count"))
+        .filter(Intern.department.isnot(None), _dept_expr != "")
+        .group_by(_dept_expr)
         .order_by(func.count().desc())
         .all()
     )
