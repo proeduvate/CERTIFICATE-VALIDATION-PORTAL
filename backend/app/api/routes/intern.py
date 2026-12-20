@@ -16,7 +16,7 @@ from fastapi import (
 )
 from fastapi.responses import FileResponse
 from openpyxl import Workbook
-from sqlalchemy import func
+from sqlalchemy import func, update
 from sqlalchemy.orm import Session, selectinload, defer, load_only
 
 from app.core.security import get_current_user, require_admin
@@ -166,7 +166,7 @@ def search_intern(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    return db.query(Intern).filter(Intern.name.ilike(f"%{name}%")).all()
+    return db.query(Intern).options(*_BLOB_COLS).filter(Intern.name.ilike(f"%{name}%")).all()
 
 
 @router.get("/search/email", response_model=InternResponse)
@@ -175,9 +175,8 @@ def search_by_email(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    intern = db.query(Intern).filter(Intern.email == email).first()
+    intern = db.query(Intern).options(*_BLOB_COLS).filter(Intern.email == email).first()
 
-    # Used to return null with a 200, which reads as success.
     if not intern:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -193,7 +192,7 @@ def get_department(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    return db.query(Intern).filter(Intern.department == department).all()
+    return db.query(Intern).options(*_BLOB_COLS).filter(Intern.department == department).all()
 
 
 @router.get("/status/{status_value}", response_model=list[InternResponse])
@@ -202,7 +201,7 @@ def get_status(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    return db.query(Intern).filter(Intern.status == status_value).all()
+    return db.query(Intern).options(*_BLOB_COLS).filter(Intern.status == status_value).all()
 
 
 @router.get("/mentor/{mentor}", response_model=list[InternResponse])
@@ -211,7 +210,7 @@ def get_mentor(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    return db.query(Intern).filter(Intern.mentor == mentor).all()
+    return db.query(Intern).options(*_BLOB_COLS).filter(Intern.mentor == mentor).all()
 
 
 @router.get("/options")
@@ -312,10 +311,10 @@ def get_interns_paginated(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    total = db.query(Intern).count()
-
+    base_q = db.query(Intern).options(*_BLOB_COLS)
+    total = base_q.count()
     interns = (
-        db.query(Intern)
+        base_q
         .order_by(Intern.id.desc())
         .offset((page - 1) * size)
         .limit(size)
@@ -336,7 +335,7 @@ def export_interns(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    interns = db.query(Intern).order_by(Intern.id).all()
+    interns = db.query(Intern).options(*_BLOB_COLS).order_by(Intern.id).all()
 
     workbook = Workbook()
     sheet = workbook.active
@@ -577,31 +576,47 @@ def delete_intern_submission(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    """
-    Delete intern submission (Admin only).
-    Clears intern photo, internship document, and feedback, resetting status to 'Pending to receive'.
-    """
-    intern = _get_or_404(db, intern_id)
+    # Load only the columns needed to decide the new verification_status value.
+    intern = (
+        db.query(Intern)
+        .options(
+            load_only(
+                Intern.id, Intern.intern_id, Intern.email,
+                Intern.verification_status, Intern.submission_status,
+            )
+        )
+        .filter(Intern.id == intern_id)
+        .first()
+    )
+    if not intern:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Intern not found")
 
-    intern.intern_photo = None
-    intern.intern_photo_data = None
-    intern.intern_photo_mime = None
+    new_verification = (
+        intern.verification_status
+        if (intern.verification_status or "").lower() == "verified"
+        else "Pending to receive"
+    )
 
-    intern.internship_document = None
-    intern.internship_document_data = None
-    intern.internship_document_mime = None
-
-    intern.mentor_feedback = None
-    intern.training_feedback = None
-    intern.experience_feedback = None
-    intern.rating = None
-
-    intern.submission_status = "Pending to receive"
-    if (intern.verification_status or "").lower() != "verified":
-        intern.verification_status = "Pending to receive"
-
+    # Single bulk UPDATE — no blob columns read or written via ORM
+    db.execute(
+        update(Intern)
+        .where(Intern.id == intern_id)
+        .values(
+            intern_photo=None,
+            intern_photo_data=None,
+            intern_photo_mime=None,
+            internship_document=None,
+            internship_document_data=None,
+            internship_document_mime=None,
+            mentor_feedback=None,
+            training_feedback=None,
+            experience_feedback=None,
+            rating=None,
+            submission_status="Pending to receive",
+            verification_status=new_verification,
+        )
+    )
     db.commit()
-    db.refresh(intern)
 
     try:
         from app.core.cache import version_manager
@@ -611,7 +626,7 @@ def delete_intern_submission(
 
     return {
         "message": "Submission deleted successfully. You can now resend the submission link to the intern.",
-        "submission_status": intern.submission_status,
+        "submission_status": "Pending to receive",
     }
 
 
@@ -621,10 +636,17 @@ def skip_lor_for_intern(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    intern = _get_or_404_no_blobs(db, intern_id)
-    intern.lor_skipped = True
+    intern = (
+        db.query(Intern)
+        .options(load_only(Intern.id, Intern.name, Intern.intern_id, Intern.email))
+        .filter(Intern.id == intern_id)
+        .first()
+    )
+    if not intern:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Intern not found")
+
+    db.execute(update(Intern).where(Intern.id == intern_id).values(lor_skipped=True))
     db.commit()
-    db.refresh(intern)
 
     try:
         from app.core.cache import version_manager, cache_manager
@@ -649,10 +671,17 @@ def unskip_lor_for_intern(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_admin),
 ):
-    intern = _get_or_404_no_blobs(db, intern_id)
-    intern.lor_skipped = False
+    intern = (
+        db.query(Intern)
+        .options(load_only(Intern.id, Intern.name, Intern.intern_id, Intern.email))
+        .filter(Intern.id == intern_id)
+        .first()
+    )
+    if not intern:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Intern not found")
+
+    db.execute(update(Intern).where(Intern.id == intern_id).values(lor_skipped=False))
     db.commit()
-    db.refresh(intern)
 
     try:
         from app.core.cache import version_manager, cache_manager
@@ -979,7 +1008,14 @@ def complete_internship(
     deliberate act with one obvious meaning, and so the end date is stamped
     without the admin having to remember to set it.
     """
-    intern = _get_or_404_no_blobs(db, intern_id)
+    intern = (
+        db.query(Intern)
+        .options(load_only(Intern.id, Intern.name, Intern.status, Intern.end_date))
+        .filter(Intern.id == intern_id)
+        .first()
+    )
+    if not intern:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Intern not found")
 
     if intern.status == "Completed":
         raise HTTPException(
@@ -987,18 +1023,18 @@ def complete_internship(
             detail="This internship is already marked completed",
         )
 
-    intern.status = "Completed"
-
-    if not intern.end_date:
-        intern.end_date = date.today()
-
+    end_date = intern.end_date or date.today()
+    db.execute(
+        update(Intern)
+        .where(Intern.id == intern_id)
+        .values(status="Completed", end_date=end_date)
+    )
     db.commit()
-    db.refresh(intern)
 
     return {
         "message": f"{intern.name}'s internship marked completed",
-        "status": intern.status,
-        "end_date": intern.end_date,
+        "status": "Completed",
+        "end_date": end_date,
     }
 
 
@@ -1009,13 +1045,19 @@ def reopen_internship(
     current_user: User = Depends(require_admin),
 ):
     """Undo a completion or termination — returning intern status to active."""
-    intern = _get_or_404_no_blobs(db, intern_id)
+    intern = (
+        db.query(Intern)
+        .options(load_only(Intern.id, Intern.name))
+        .filter(Intern.id == intern_id)
+        .first()
+    )
+    if not intern:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Intern not found")
 
-    intern.status = "Active"
+    db.execute(update(Intern).where(Intern.id == intern_id).values(status="Active"))
     db.commit()
-    db.refresh(intern)
 
-    return {"message": f"{intern.name} moved back to active", "status": intern.status}
+    return {"message": f"{intern.name} moved back to active", "status": "Active"}
 
 
 @router.post("/{intern_id}/terminate")
@@ -1025,7 +1067,14 @@ def terminate_internship(
     current_user: User = Depends(require_admin),
 ):
     """Mark an internship as terminated."""
-    intern = _get_or_404_no_blobs(db, intern_id)
+    intern = (
+        db.query(Intern)
+        .options(load_only(Intern.id, Intern.name, Intern.status, Intern.end_date))
+        .filter(Intern.id == intern_id)
+        .first()
+    )
+    if not intern:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Intern not found")
 
     if intern.status == "Terminated":
         raise HTTPException(
@@ -1033,18 +1082,18 @@ def terminate_internship(
             detail="This internship is already marked terminated",
         )
 
-    intern.status = "Terminated"
-
-    if not intern.end_date:
-        intern.end_date = date.today()
-
+    end_date = intern.end_date or date.today()
+    db.execute(
+        update(Intern)
+        .where(Intern.id == intern_id)
+        .values(status="Terminated", end_date=end_date)
+    )
     db.commit()
-    db.refresh(intern)
 
     return {
         "message": f"{intern.name}'s internship marked terminated",
-        "status": intern.status,
-        "end_date": intern.end_date,
+        "status": "Terminated",
+        "end_date": end_date,
     }
 
 
@@ -1059,7 +1108,18 @@ def extend_internship(
     Extend the internship duration with a verified reason and new end date.
     Updates the end date so it reflects across all details and certificates.
     """
-    intern = _get_or_404_no_blobs(db, intern_id)
+    intern = (
+        db.query(Intern)
+        .options(load_only(
+            Intern.id, Intern.name, Intern.status,
+            Intern.start_date, Intern.end_date, Intern.is_extended,
+            Intern.original_end_date, Intern.duration,
+        ))
+        .filter(Intern.id == intern_id)
+        .first()
+    )
+    if not intern:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Intern not found")
 
     if intern.start_date and payload.new_end_date < intern.start_date:
         raise HTTPException(
@@ -1073,46 +1133,49 @@ def extend_internship(
             detail="New end date must be after current end date",
         )
 
-    # Save initial end date as original_end_date before the first extension
-    if not intern.is_extended or not intern.original_end_date:
-        intern.original_end_date = intern.end_date
+    original_end_date = intern.original_end_date if (intern.is_extended and intern.original_end_date) else intern.end_date
+    new_status = "Active" if intern.status in ("Completed", "Terminated") else intern.status
+    extension_duration = payload.extension_duration.strip() if payload.extension_duration else intern.extension_duration
+    new_duration = payload.updated_duration.strip() if payload.updated_duration else intern.duration
+    today = date.today()
 
-    intern.is_extended = True
-    intern.end_date = payload.new_end_date
-    intern.extension_reason = payload.reason.strip()
-    intern.extension_date = date.today()
+    # Bulk UPDATE intern — no ORM refresh needed
+    db.execute(
+        update(Intern)
+        .where(Intern.id == intern_id)
+        .values(
+            is_extended=True,
+            end_date=payload.new_end_date,
+            original_end_date=original_end_date,
+            extension_reason=payload.reason.strip(),
+            extension_date=today,
+            extension_duration=extension_duration,
+            duration=new_duration,
+            status=new_status,
+        )
+    )
 
-    if payload.extension_duration:
-        intern.extension_duration = payload.extension_duration.strip()
-
-    if payload.updated_duration:
-        intern.duration = payload.updated_duration.strip()
-
-    # If intern was previously marked Completed or Terminated, reactivate because placement continues
-    if intern.status in ("Completed", "Terminated"):
-        intern.status = "Active"
-
-    # Reset any frozen certificate caches for this intern so certificates dynamically reflect the new end date
-    for cert in intern.certificates:
-        cert.is_frozen = False
-        cert.image_data = None
-        cert.file_data = None
+    # Bulk UPDATE certificates — avoids lazy-loading each cert's blob columns
+    db.execute(
+        update(Certificate)
+        .where(Certificate.intern_id == intern_id)
+        .values(is_frozen=False, image_data=None, file_data=None)
+    )
 
     db.commit()
-    db.refresh(intern)
 
     return {
         "message": f"Internship duration extended for {intern.name}",
         "id": intern.id,
-        "is_extended": intern.is_extended,
+        "is_extended": True,
         "start_date": intern.start_date,
-        "end_date": intern.end_date,
-        "original_end_date": intern.original_end_date,
-        "duration": intern.duration,
-        "extension_duration": intern.extension_duration,
-        "extension_reason": intern.extension_reason,
-        "extension_date": intern.extension_date,
-        "status": intern.status,
+        "end_date": payload.new_end_date,
+        "original_end_date": original_end_date,
+        "duration": new_duration,
+        "extension_duration": extension_duration,
+        "extension_reason": payload.reason.strip(),
+        "extension_date": today,
+        "status": new_status,
     }
 
 
@@ -1123,7 +1186,14 @@ def revert_extension(
     current_user: User = Depends(require_admin),
 ):
     """Revert an extension back to the intern's original end date."""
-    intern = _get_or_404_no_blobs(db, intern_id)
+    intern = (
+        db.query(Intern)
+        .options(load_only(Intern.id, Intern.name, Intern.is_extended, Intern.original_end_date))
+        .filter(Intern.id == intern_id)
+        .first()
+    )
+    if not intern:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Intern not found")
 
     if not intern.is_extended:
         raise HTTPException(
@@ -1131,27 +1201,33 @@ def revert_extension(
             detail="This intern is not marked as extended",
         )
 
-    if intern.original_end_date:
-        intern.end_date = intern.original_end_date
+    reverted_end_date = intern.original_end_date
 
-    intern.is_extended = False
-    intern.extension_reason = None
-    intern.extension_duration = None
-    intern.extension_date = None
-    intern.original_end_date = None
+    db.execute(
+        update(Intern)
+        .where(Intern.id == intern_id)
+        .values(
+            is_extended=False,
+            end_date=reverted_end_date,
+            extension_reason=None,
+            extension_duration=None,
+            extension_date=None,
+            original_end_date=None,
+        )
+    )
 
-    for cert in intern.certificates:
-        cert.is_frozen = False
-        cert.image_data = None
-        cert.file_data = None
+    db.execute(
+        update(Certificate)
+        .where(Certificate.intern_id == intern_id)
+        .values(is_frozen=False, image_data=None, file_data=None)
+    )
 
     db.commit()
-    db.refresh(intern)
 
     return {
         "message": f"Extension reverted for {intern.name}",
         "id": intern.id,
-        "is_extended": intern.is_extended,
-        "end_date": intern.end_date,
+        "is_extended": False,
+        "end_date": reverted_end_date,
     }
 
