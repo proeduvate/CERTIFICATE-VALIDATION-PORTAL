@@ -113,17 +113,89 @@ def _recalculate_attendance(intern: Intern) -> None:
 # ---------------------------------------------------------------------------
 
 
-@router.get("/", response_model=list[InternResponse])
+@router.get("/")
 def get_all_interns(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    return (
+    from sqlalchemy import exists, literal_column
+
+    # Only the columns the listing table actually renders.
+    _LIST_COLS = load_only(
+        Intern.id,
+        Intern.name,
+        Intern.email,
+        Intern.intern_id,
+        Intern.department,
+        Intern.college,
+        Intern.internship_role,
+        Intern.mentor,
+        Intern.mode,
+        Intern.status,
+        Intern.start_date,
+        Intern.end_date,
+        Intern.is_extended,
+        Intern.original_end_date,
+        Intern.extension_reason,
+        Intern.lor,
+        Intern.intern_photo,
+        Intern.internship_document,
+        Intern.submission_status,
+        Intern.verification_status,
+        Intern.lor_skipped,
+    )
+
+    rows = (
         db.query(Intern)
-        .options(*_BLOB_COLS, selectinload(Intern.certificates), selectinload(Intern.lors))
+        .options(_LIST_COLS)
         .order_by(Intern.id.desc())
         .all()
     )
+
+    if not rows:
+        return []
+
+    intern_ids = [r.id for r in rows]
+
+    cert_ids = set(
+        r[0] for r in db.query(Certificate.intern_id)
+        .filter(Certificate.intern_id.in_(intern_ids))
+        .all()
+    )
+    lor_ids = set(
+        r[0] for r in db.query(LOR.intern_id)
+        .filter(LOR.intern_id.in_(intern_ids))
+        .all()
+    )
+
+    return [
+        {
+            "id": r.id,
+            "name": r.name,
+            "email": r.email,
+            "intern_id": r.intern_id,
+            "department": r.department,
+            "college": r.college,
+            "internship_role": r.internship_role,
+            "mentor": r.mentor,
+            "mode": r.mode,
+            "status": r.status,
+            "start_date": r.start_date,
+            "end_date": r.end_date,
+            "is_extended": r.is_extended,
+            "original_end_date": r.original_end_date,
+            "extension_reason": r.extension_reason,
+            "lor": r.lor,
+            "intern_photo": r.intern_photo,
+            "internship_document": r.internship_document,
+            "submission_status": r.submission_status,
+            "verification_status": r.verification_status,
+            "lor_skipped": r.lor_skipped,
+            "has_certificate": r.id in cert_ids,
+            "has_lor": (r.id in lor_ids) or bool(r.lor),
+        }
+        for r in rows
+    ]
 
 
 @router.post(
@@ -166,7 +238,13 @@ def search_intern(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    return db.query(Intern).options(*_BLOB_COLS).filter(Intern.name.ilike(f"%{name}%")).all()
+    return (
+        db.query(Intern)
+        .options(*_BLOB_COLS)
+        .filter(Intern.name.ilike(f"%{name}%"))
+        .order_by(Intern.id.desc())
+        .all()
+    )
 
 
 @router.get("/search/email", response_model=InternResponse)
@@ -175,7 +253,12 @@ def search_by_email(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    intern = db.query(Intern).options(*_BLOB_COLS).filter(Intern.email == email).first()
+    intern = (
+        db.query(Intern)
+        .options(*_BLOB_COLS)
+        .filter(Intern.email == email)
+        .first()
+    )
 
     if not intern:
         raise HTTPException(
@@ -264,9 +347,18 @@ def get_intern_options(
             | Intern.department.ilike(pattern),
         )
 
-    # Use a subquery window to get total + rows in one round-trip
-    rows = query.order_by(Intern.name.asc()).limit(limit).all()
-    total = query.count()
+    # Use a window COUNT to get total + rows in one round-trip
+    from sqlalchemy import func as _func
+    total_col = _func.count(Intern.id).over().label("_total")
+    result_rows = (
+        query
+        .add_columns(total_col)
+        .order_by(Intern.name.asc())
+        .limit(limit)
+        .all()
+    )
+    rows = [r[0] for r in result_rows]
+    total = result_rows[0][1] if result_rows else 0
 
     intern_ids = [intern.id for intern in rows]
     cert_intern_ids = set()
@@ -311,15 +403,20 @@ def get_interns_paginated(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    base_q = db.query(Intern).options(*_BLOB_COLS)
-    total = base_q.count()
-    interns = (
-        base_q
+    from sqlalchemy import func as _func
+
+    # Single query: window COUNT avoids a second round-trip
+    total_col = _func.count(Intern.id).over().label("_total")
+    base_q = (
+        db.query(Intern, total_col)
+        .options(*_BLOB_COLS)
         .order_by(Intern.id.desc())
         .offset((page - 1) * size)
         .limit(size)
-        .all()
     )
+    rows = base_q.all()
+    total = rows[0][1] if rows else 0
+    interns = [r[0] for r in rows]
 
     return {
         "page": page,
@@ -713,12 +810,36 @@ def get_intern_by_id(
     current_user: User = Depends(get_current_user),
 ):
     """Grouped view backing the intern detail tabs."""
-    intern = _get_or_404_no_blobs(db, intern_id)
+    intern = (
+        db.query(Intern)
+        .options(
+            *_BLOB_COLS,
+            selectinload(Intern.certificates).load_only(
+                Certificate.id, Certificate.certificate_number, Certificate.is_frozen
+            ),
+            selectinload(Intern.lors).load_only(
+                LOR.id, LOR.reference_number, LOR.is_frozen
+            ),
+        )
+        .filter(Intern.id == intern_id)
+        .first()
+    )
+    if not intern:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Intern not found",
+        )
 
     return {
         # The response omitted the primary key, so the client had no id to
         # link back to for edits or deletes.
         "id": intern.id,
+        "has_certificate": intern.has_certificate,
+        "certificate_number": intern.certificate_number,
+        "is_certificate_frozen": intern.is_certificate_frozen,
+        "has_lor": intern.has_lor,
+        "lor_reference": intern.lor_reference,
+        "is_lor_frozen": intern.is_lor_frozen,
         "identity_details": {
             "name": intern.name,
             "email": intern.email,

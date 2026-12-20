@@ -986,7 +986,17 @@ export default function InternDetail() {
 
             {verifying && (
                 <VerifyInternModal
-                    intern={{ id, name: identity.name, remarks: verification.remarks }}
+                    intern={{
+                    id,
+                    name: identity.name,
+                    remarks: verification.remarks,
+                    has_certificate: Boolean(data?.has_certificate),
+                    is_certificate_frozen: Boolean(data?.is_certificate_frozen),
+                    certificate_number: data?.certificate_number ?? null,
+                    has_lor: Boolean(data?.has_lor),
+                    is_lor_frozen: Boolean(data?.is_lor_frozen),
+                    lor_reference: data?.lor_reference ?? null,
+                }}
                     onClose={() => setVerifying(false)}
                     onVerified={() => {
                         setVerifying(false);

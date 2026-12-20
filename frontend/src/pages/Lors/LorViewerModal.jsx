@@ -96,6 +96,7 @@ export default function LorViewerModal({ internId, internName, onClose, onUpdate
             ) : lorData ? (
                 <div>
                     <OfficialLor
+                        internId={internId}
                         internName={lorData.intern_name}
                         domain={lorData.domain || lorData.internship_role}
                         startDate={lorData.start_date}
@@ -108,9 +109,15 @@ export default function LorViewerModal({ internId, internName, onClose, onUpdate
                         paragraph2={lorData.paragraph2}
                         paragraph3={lorData.paragraph3}
                         paragraph4={lorData.paragraph4}
+                        isFrozen={Boolean(lorData.is_frozen)}
                         showControls={true}
-                        allowInlineEdit={isAdmin}
+                        showFreezeControl={isAdmin}
+                        allowInlineEdit={isAdmin && !lorData.is_frozen}
                         downloadUrl={getLorDownloadUrl(internId)}
+                        onFreezeChange={() => {
+                            getLor(internId).then(setLorData).catch(() => {});
+                            if (onUpdated) onUpdated();
+                        }}
                     />
                 </div>
             ) : null}
